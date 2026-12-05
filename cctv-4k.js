@@ -10,7 +10,7 @@ WidgetMetadata = {
   title: "央视高清 4K",
   description: "央视 CCTV-1~17 高清、CCTV-4K/8K 及各大卫视 4K 超高清直播（多线路自动聚合）",
   author: "zsx",
-  version: "1.0.0",
+  version: "1.0.1",
   requiredVersion: "0.0.1",
   site: "https://tv.cctv.com",
   detailCacheDuration: 300,
@@ -96,12 +96,14 @@ WidgetMetadata = {
 var SOURCES_IPV4 = [
   "https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u",
   "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u",
+  "https://live.zbds.org/tv/iptv4.m3u",
   "https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_cctv.m3u8"
 ];
 
 var SOURCES_IPV6 = [
   "https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv6.m3u",
   "https://live.fanmingming.cn/tv/m3u/ipv6.m3u",
+  "https://live.zbds.org/tv/iptv6.m3u",
   "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv6/result.m3u"
 ];
 
@@ -245,7 +247,7 @@ function buildChannelCards(channels, playerEngine) {
     var payload = JSON.stringify({
       name: ch.name,
       logo: ch.logo,
-      urls: ch.urls.slice(0, 8),
+      urls: ch.urls.slice(0, 16),
       engine: engine
     });
     return {
@@ -321,17 +323,41 @@ async function searchChannels(params) {
   return buildChannelCards(list.slice(0, 60), params.playerEngine);
 }
 
+async function probeStreamUrl(url) {
+  var start = Date.now();
+  try {
+    var r = await Widget.http.get(url, {
+      headers: { "User-Agent": "Mozilla/5.0" },
+      timeout: 1800
+    });
+    var status = r && r.status ? Number(r.status) : 200;
+    var body = r && r.data !== undefined ? String(r.data) : "";
+    var ok = status >= 200 && status < 400 && (body.indexOf("#EXTM3U") !== -1 || body.length > 0);
+    return { url: url, ok: ok, ms: Date.now() - start };
+  } catch (e) {
+    return { url: url, ok: false, ms: 9999 };
+  }
+}
+
 async function loadDetail(link) {
   try {
     if (!link || String(link).indexOf("cctv4k://") !== 0) return null;
     var payload = JSON.parse(decodeURIComponent(String(link).slice("cctv4k://".length)));
-    var urls = Array.isArray(payload.urls) ? payload.urls : [];
+    var rawUrls = Array.isArray(payload.urls) ? payload.urls : [];
     var engine = payload.engine === "system" ? "system" : "app";
-    var episodes = urls.map(function (u, idx) {
+
+    // 在用户手机本地并发测速，把真正能通且最快的线路排到第 1 条
+    var probed = await Promise.all(rawUrls.slice(0, 12).map(probeStreamUrl));
+    var okList = probed.filter(function (x) { return x.ok; }).sort(function (a, b) { return a.ms - b.ms; });
+    var restList = probed.filter(function (x) { return !x.ok; });
+    var sortedUrls = okList.map(function (x) { return x.url; }).concat(restList.map(function (x) { return x.url; })).concat(rawUrls.slice(12));
+
+    var episodes = sortedUrls.map(function (u, idx) {
+      var tag = idx < okList.length ? (" · " + okList[idx].ms + "ms") : "";
       return {
         id: "line_" + (idx + 1),
         type: "url",
-        title: "线路 " + (idx + 1) + (u.indexOf("[") !== -1 ? " (IPv6)" : " (IPv4)"),
+        title: "线路 " + (idx + 1) + (u.indexOf("[") !== -1 ? " (IPv6)" : " (IPv4)") + tag,
         videoUrl: u,
         playerType: engine
       };
@@ -343,8 +369,8 @@ async function loadDetail(link) {
       title: payload.name,
       posterPath: payload.logo,
       coverUrl: payload.logo,
-      description: "共 " + episodes.length + " 条备用直播线路，卡顿时可切换其他线路",
-      videoUrl: urls[0] || "",
+      description: "已测速优选 " + okList.length + " 条可用线路（共 " + episodes.length + " 条），卡顿可在右下角「选集」切线",
+      videoUrl: sortedUrls[0] || "",
       playerType: engine,
       episodeItems: episodes
     };
