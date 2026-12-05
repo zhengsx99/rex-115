@@ -4,7 +4,7 @@ WidgetMetadata = {
   description: "专属海外直播订阅模块：支持全部 35 个频道分类、港澳台/4K/电影/体育/央视/卫视及搜台，自动加载多备用线路与请求头",
   author: "zsx",
   site: "https://tv.gooodies.bid",
-  version: "1.0.1",
+  version: "1.0.2",
   requiredVersion: "0.0.1",
   detailCacheDuration: 0,
 
@@ -87,8 +87,40 @@ WidgetMetadata = {
 };
 
 var DEFAULT_URL = "https://tv.gooodies.bid/live?uid=y9qz2z&token=UQQ_MZa7y82KK3ItI5684IyH";
+var APTV_M3U_URL = "https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u";
 var DEFAULT_UA = "AptvPlayer-UA";
 var _cache = { ts: 0, url: "", channels: [] };
+var _aptvCache = { ts: 0, channels: [] };
+
+function normCctvKey(name) {
+  var s = String(name || "").toUpperCase();
+  var m = s.match(/CCTV[-\s]*(\d+\+?|\d+[K]|CGTN[A-Z]*)/);
+  if (m) return "CCTV" + m[1].replace(/[-\s]/g, "");
+  var m2 = s.match(/CGTN[A-Z]*/);
+  if (m2) return m2[0];
+  return "";
+}
+
+async function fetchAptvChannels() {
+  var now = Date.now();
+  if (_aptvCache.channels.length && (now - _aptvCache.ts < 600000)) {
+    return _aptvCache.channels;
+  }
+  try {
+    var resp = await Widget.http.get(APTV_M3U_URL, {
+      timeout: 8000,
+      headers: { "User-Agent": DEFAULT_UA }
+    });
+    var text = typeof resp.data === "string" ? resp.data : String(resp.data || "");
+    var list = parseM3u(text);
+    if (list.length) {
+      _aptvCache = { ts: now, channels: list };
+    }
+    return list;
+  } catch (e) {
+    return _aptvCache.channels || [];
+  }
+}
 
 function parseAttr(line, attr) {
   var re = new RegExp(attr + '="([^"]*)"', "i");
@@ -343,7 +375,21 @@ async function loadResource(params) {
     });
   }
 
-  pushStream(ch, "主线路");
+  var isCctv = ch.group === "央視" || /CCTV|CGTN/i.test(ch.name);
+  if (isCctv) {
+    var targetKey = normCctvKey(ch.name);
+    if (targetKey) {
+      var aptvList = await fetchAptvChannels();
+      for (var a = 0; a < aptvList.length; a++) {
+        var ak = normCctvKey(aptvList[a].name) || normCctvKey(aptvList[a].tvgId);
+        if (ak === targetKey) {
+          pushStream(aptvList[a], "APTV 线路");
+        }
+      }
+    }
+  }
+
+  pushStream(ch, isCctv ? "Gooodies ysp 备用" : "主线路");
 
   if (ch.sourcesUrl) {
     try {
