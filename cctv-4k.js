@@ -10,7 +10,7 @@ WidgetMetadata = {
   title: "央视高清 4K",
   description: "央视 CCTV-1~17 高清、CCTV-4K/8K 及各大卫视 4K 超高清直播（多线路自动聚合）",
   author: "zsx",
-  version: "1.0.4",
+  version: "1.0.5",
   requiredVersion: "0.0.1",
   site: "https://tv.cctv.com",
   detailCacheDuration: 30,
@@ -19,13 +19,13 @@ WidgetMetadata = {
     {
       name: "netMode",
       title: "网络源模式",
-      description: "默认纯 IPv6 源（国内 5G/家宽移动联通直连最稳）；无 IPv6 环境可切回 IPv4",
+      description: "默认同时聚合 IPv4 + IPv6 全部可用线路，播放器「选集」里可直接切",
       type: "enumeration",
-      value: "ipv6",
+      value: "both",
       enumOptions: [
-        { title: "仅 IPv6 源（默认·5G/宽带推荐）", value: "ipv6" },
-        { title: "IPv4 + IPv6 聚合", value: "both" },
-        { title: "仅 IPv4 源", value: "ipv4" }
+        { title: "IPv4 + IPv6 全聚合（默认推荐）", value: "both" },
+        { title: "仅 IPv4 源", value: "ipv4" },
+        { title: "仅 IPv6 源", value: "ipv6" }
       ]
     },
     {
@@ -94,11 +94,16 @@ WidgetMetadata = {
 };
 
 var SOURCES_IPV4 = [
+  "https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_cctv.m3u8",
+  "https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_province.m3u8",
   "https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u",
   "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u",
-  "https://live.zbds.org/tv/iptv4.m3u",
-  "https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_cctv.m3u8"
+  "https://live.zbds.org/tv/iptv4.m3u"
 ];
+
+var PLAY_HEADERS = {
+  "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+};
 
 var SOURCES_IPV6 = [
   "https://live.fanmingming.cn/tv/m3u/ipv6.m3u",
@@ -191,7 +196,7 @@ function parseM3uText(text) {
 
 async function fetchAllChannels(params) {
   params = params || {};
-  var netMode = params.netMode || "ipv6";
+  var netMode = params.netMode || "both";
   var customM3u = String(params.customM3u || "").trim();
   var cacheKey = netMode + "|" + customM3u;
   if (_playlistCache.key === cacheKey && (Date.now() - _playlistCache.ts) < 5 * 60 * 1000 && _playlistCache.channels.length > 0) {
@@ -246,8 +251,8 @@ function sortStreamUrls(urls) {
   return urls.slice().sort(function (a, b) {
     function score(u) {
       var s = 0;
-      if (u.indexOf("[2409:") !== -1 || u.indexOf("[2408:") !== -1) s += 30;
-      if (/^https:\/\//i.test(u)) s += 20;
+      if (/^https:\/\//i.test(u)) s += 25;
+      if (u.indexOf("[2409:") !== -1 || u.indexOf("[2408:") !== -1 || u.indexOf("[240e:") !== -1) s += 20;
       if (/\.m3u8(\?|$)/i.test(u)) s += 15;
       if (/\.php(\?|$)/i.test(u)) s -= 10;
       return s;
@@ -264,7 +269,7 @@ function buildChannelCards(channels, playerEngine) {
     var payload = JSON.stringify({
       name: ch.name,
       logo: ch.logo,
-      urls: sorted.slice(0, 16),
+      urls: sorted.slice(0, 20),
       engine: engine
     });
     return {
@@ -278,6 +283,7 @@ function buildChannelCards(channels, playerEngine) {
       coverUrl: ch.logo,
       videoUrl: sorted[0],
       playerType: engine,
+      customHeaders: PLAY_HEADERS,
       link: "cctv4k://" + encodeURIComponent(payload)
     };
   });
@@ -353,7 +359,8 @@ async function loadDetail(link) {
         type: "url",
         title: "线路 " + (idx + 1) + (u.indexOf("[") !== -1 ? " (IPv6)" : " (IPv4)"),
         videoUrl: u,
-        playerType: engine
+        playerType: engine,
+        customHeaders: PLAY_HEADERS
       };
     });
     return {
@@ -363,9 +370,10 @@ async function loadDetail(link) {
       title: payload.name,
       posterPath: payload.logo,
       coverUrl: payload.logo,
-      description: "共 " + episodes.length + " 条备用线路，卡顿或无法播放时点选集切换",
+      description: "共 " + episodes.length + " 条备用线路（含 IPv4+IPv6），无法播放时点右下角「选集」切线",
       videoUrl: urls[0] || "",
       playerType: engine,
+      customHeaders: PLAY_HEADERS,
       episodeItems: episodes
     };
   } catch (e) {
