@@ -1,14 +1,21 @@
 WidgetMetadata = {
   id: "cctv_4k_hd",
   title: "央视高清 4K",
-  description: "央视 CCTV-1~17、CCTV-4K、热门卫视与 4K/8K 超高清直播（对照 APTV 架构重写：支持逐台 UA/Referer 与 IPv4+IPv6 多线切换）",
+  description: "内置你的专属直播订阅 + APTV/IPv4/IPv6 聚合，支持 4K 超高清、央视、卫视及全部订阅频道多线切换",
   author: "zsx",
   site: "https://tv.cctv.com",
-  version: "2.0.1",
+  version: "2.1.0",
   requiredVersion: "0.0.1",
   detailCacheDuration: 0,
 
   globalParams: [
+    {
+      name: "customM3uUrl",
+      title: "专属订阅 M3U 地址",
+      description: "已默认填入你的 gooodies 订阅（优先作为线路 1）；token 更新时可直接在此替换",
+      type: "input",
+      value: "https://tv.gooodies.bid/live?uid=y9qz2z&token=UQQ_MZa7y82KK3ItI5684IyH"
+    },
     {
       name: "netMode",
       title: "网络源模式",
@@ -56,6 +63,14 @@ WidgetMetadata = {
       title: "热门卫视 HD",
       description: "北京、东方、湖南、浙江、江苏、广东等省级卫视",
       functionName: "loadSatelliteChannels",
+      cacheDuration: 60,
+      params: []
+    },
+    {
+      id: "all",
+      title: "全部订阅频道",
+      description: "你的订阅全部频道（含综合、港澳台、电影、体育、新闻、轮播等）",
+      functionName: "loadAllSubscriptionChannels",
       cacheDuration: 60,
       params: []
     },
@@ -108,11 +123,12 @@ var _cache = { ts: 0, mode: "", channels: [] };
 
 function normalizeChannelName(raw) {
   var s = String(raw || "").trim();
+  s = s.replace(/^(央視|央视|衛視|卫视|綜合|综合|新聞|新闻|財經|财经|電影|电影|運動|运动|知性|知識|知识|兒少|儿少|國際|国际|戲劇|戏剧|音樂|音乐|免費|免费|在地|宗教|購物|购物)[｜|]\s*/i, "");
   s = s.replace(/\s*[\(\[（【][^\)\]）】]*[\)\]）】]\s*/g, " ").replace(/\s+/g, " ").trim();
   var m = s.match(/^CCTV[-\s]?(\d+\+?)(.*)$/i);
   if (m) {
     var num = m[1].toUpperCase();
-    var rest = (m[2] || "").replace(/^\s*[-·]\s*/, "").trim();
+    var rest = (m[2] || "").replace(/^\s*[-·｜|]\s*/, "").trim();
     if (/4K/i.test(rest) || /4K/i.test(s)) return "CCTV-" + num + " 4K";
     return "CCTV-" + num + (rest ? (" " + rest) : "");
   }
@@ -146,7 +162,7 @@ function isCctvChannel(name, group) {
 }
 
 function isSatelliteChannel(name, group) {
-  return /卫视/i.test(name) || /卫视/i.test(group);
+  return /卫视|衛視/i.test(name) || /卫视|衛視/i.test(group);
 }
 
 function parseExtinfAttr(line, attr) {
@@ -169,7 +185,19 @@ function parseM3u(text) {
       var group = parseExtinfAttr(line, "group-title");
       var ua = parseExtinfAttr(line, "http-user-agent");
       var referer = parseExtinfAttr(line, "http-referer");
-      curMeta = { rawName: rawName, logo: logo, group: group, ua: ua, referer: referer };
+      var origin = "";
+      curMeta = { rawName: rawName, logo: logo, group: group, ua: ua, referer: referer, origin: origin };
+    } else if (line.indexOf("#EXTVLCOPT:http-referrer=") === 0 && curMeta) {
+      curMeta.referer = curMeta.referer || line.slice("#EXTVLCOPT:http-referrer=".length).trim();
+    } else if (line.indexOf("#EXTVLCOPT:http-user-agent=") === 0 && curMeta) {
+      curMeta.ua = curMeta.ua || line.slice("#EXTVLCOPT:http-user-agent=".length).trim();
+    } else if (line.indexOf("#EXTHTTP:") === 0 && curMeta) {
+      try {
+        var hdr = JSON.parse(line.slice("#EXTHTTP:".length).trim());
+        if (hdr.Referer && !curMeta.referer) curMeta.referer = hdr.Referer;
+        if (hdr.Origin && !curMeta.origin) curMeta.origin = hdr.Origin;
+        if (hdr["User-Agent"] && !curMeta.ua) curMeta.ua = hdr["User-Agent"];
+      } catch (e) {}
     } else if (line.charAt(0) !== "#" && /^https?:\/\//i.test(line)) {
       var isDeadHost = /zby\.130519\.xyz|\.edu\.cn\//i.test(line);
       if (curMeta && curMeta.rawName && !isDeadHost) {
@@ -180,7 +208,8 @@ function parseM3u(text) {
           group: curMeta.group || "",
           url: line,
           ua: curMeta.ua || "",
-          referer: curMeta.referer || ""
+          referer: curMeta.referer || "",
+          origin: curMeta.origin || ""
         });
       }
       curMeta = null;
@@ -211,6 +240,9 @@ function buildStreamHeaders(stream) {
     var ref = stream.referer.replace(/^https:\/([^\/])/, "https://$1");
     h["Referer"] = ref;
   }
+  if (stream && stream.origin) {
+    h["Origin"] = stream.origin;
+  }
   return h;
 }
 
@@ -221,6 +253,7 @@ function sortStreams(streams) {
       var u = s.url || "";
       var sc = 0;
       var isV6 = u.indexOf("[") !== -1;
+      if (u.indexOf("tv.gooodies.bid") !== -1) sc += 100;
       if (deadIpRe.test(u)) sc -= 80;
       if (s.ua && s.ua.indexOf("AptvPlayer") !== -1) sc += 60;
       if (u.indexOf("101.35.240.114") !== -1) sc += 50;
@@ -237,18 +270,23 @@ function sortStreams(streams) {
 async function fetchAllChannels(params) {
   params = params || {};
   var netMode = params.netMode || "both";
+  var customUrl = String(params.customM3uUrl || "https://tv.gooodies.bid/live?uid=y9qz2z&token=UQQ_MZa7y82KK3ItI5684IyH").trim();
+  var cacheKey = netMode + "|" + customUrl;
   var now = Date.now();
-  if (_cache.channels.length && _cache.mode === netMode && (now - _cache.ts) < 60000) {
+  if (_cache.channels.length && _cache.mode === cacheKey && (now - _cache.ts) < 60000) {
     return _cache.channels;
   }
 
   var sourceUrls = [];
+  if (customUrl && /^https?:\/\//i.test(customUrl)) {
+    sourceUrls.push(customUrl);
+  }
   if (netMode === "ipv4") {
-    sourceUrls = SOURCES_IPV4.slice();
+    sourceUrls = sourceUrls.concat(SOURCES_IPV4);
   } else if (netMode === "ipv6") {
-    sourceUrls = SOURCES_IPV6.slice();
+    sourceUrls = sourceUrls.concat(SOURCES_IPV6);
   } else {
-    sourceUrls = SOURCES_IPV4.concat(SOURCES_IPV6);
+    sourceUrls = sourceUrls.concat(SOURCES_IPV4).concat(SOURCES_IPV6);
   }
 
   var results = await Promise.all(sourceUrls.map(fetchOneM3u));
@@ -296,7 +334,7 @@ async function fetchAllChannels(params) {
     if (item && item.streams.length) merged.push(item);
   }
 
-  _cache = { ts: now, mode: netMode, channels: merged };
+  _cache = { ts: now, mode: cacheKey, channels: merged };
   return merged;
 }
 
@@ -378,6 +416,11 @@ async function loadSatelliteChannels(params) {
   return buildChannelCards(list, (params || {}).playerEngine);
 }
 
+async function loadAllSubscriptionChannels(params) {
+  var all = await fetchAllChannels(params);
+  return buildChannelCards(all.slice(0, 120), (params || {}).playerEngine);
+}
+
 async function searchChannels(params) {
   params = params || {};
   var kw = String(params.keyword || "").trim().toLowerCase();
@@ -407,6 +450,7 @@ async function loadDetail(link) {
         url: st.url,
         ua: st.ua || DEFAULT_UA,
         referer: st.referer || "",
+        origin: st.origin || "",
         engine: engine
       }));
       return {
