@@ -1,9 +1,9 @@
 WidgetMetadata = {
   id: "movie_tv_115",
-  title: "115-Auto",
+  title: "115-磁力",
   description: "在电影/剧集详情页自动匹配 115 网盘文件，支持 proapi 真 4K 原画直链与全网盘搜自动转存",
   author: "EL|Eric",
-  version: "2.0.7",
+  version: "2.0.8",
   requiredVersion: "0.0.1",
   site: "https://115.com",
   detailCacheDuration: 60,
@@ -1635,6 +1635,7 @@ function matchesRequestedEpisode(name, season, episode) {
   var epOnly = new RegExp("(?:^|[^0-9a-z])e(?:p)?0*" + ep + "(?!\\d)|第\\s*0*" + ep + "\\s*[集期话話]", "i");
   if (exactSe && exactSe.test(lower)) return true;
   if (epOnly.test(lower)) return true;
+  if (/s0*\d+[._\- ]*e0*\d+|(?:^|[^0-9a-z])e(?:p)?0*\d+(?!\d)|第\s*0*\d+\s*[集期话話]/i.test(lower)) return false;
   var bareEp = new RegExp("(?:^|[\\s._\\-\\[\\(【])0*" + ep + "(?=\\.(?:mp4|mkv|ts|mov|avi|rmvb|flv)|[\\s._\\-\\]\\)】]|$)", "i");
   var cleaned = lower.replace(/\b(2160p|1080p|720p|480p|540p|4k|8k|h264|h265|x264|x265|10bit|8bit|aac|ac3|ddp\d*(?:\.\d+)?|dts|19\d\d|20\d\d)\b/g, " ");
   return bareEp.test(cleaned);
