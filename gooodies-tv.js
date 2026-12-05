@@ -1,10 +1,10 @@
 WidgetMetadata = {
   id: "gooodies_live_tv",
   title: "Gooodies 直播",
-  description: "专属海外直播订阅模块：支持全部 35 个频道分类、港澳台/4K/电影/体育/央视/卫视及搜台，自动携带 Referer/Origin 请求头",
+  description: "专属海外直播订阅模块：支持全部 35 个频道分类、港澳台/4K/电影/体育/央视/卫视及搜台，自动加载多备用线路与请求头",
   author: "zsx",
   site: "https://tv.gooodies.bid",
-  version: "1.0.0",
+  version: "1.0.1",
   requiredVersion: "0.0.1",
   detailCacheDuration: 0,
 
@@ -57,7 +57,7 @@ WidgetMetadata = {
     {
       id: "loadResource",
       title: "Gooodies 播放线路",
-      description: "按频道自带 Referer / Origin / User-Agent 解析直播流",
+      description: "自动读取频道主备线路及自带 Referer / Origin / User-Agent",
       functionName: "loadResource",
       type: "stream",
       cacheDuration: 0,
@@ -108,9 +108,11 @@ function parseM3u(text) {
       var rawName = commaIdx >= 0 ? line.slice(commaIdx + 1).trim() : "";
       cur = {
         idx: out.length,
+        key: "ch_" + out.length,
         name: rawName,
         logo: parseAttr(line, "tvg-logo"),
         group: parseAttr(line, "group-title") || "其他",
+        sourcesUrl: parseAttr(line, "gooodies-sources"),
         ua: parseAttr(line, "http-user-agent"),
         referer: parseAttr(line, "http-referer"),
         origin: ""
@@ -166,38 +168,32 @@ function buildHeaders(ch) {
   return h;
 }
 
-function toChannelCard(ch, engine) {
-  var headers = buildHeaders(ch);
-  var token = "gooodies://ch/" + encodeURIComponent(JSON.stringify({
-    name: ch.name,
-    group: ch.group,
-    logo: ch.logo,
-    url: ch.url,
-    ua: ch.ua,
-    referer: ch.referer,
-    origin: ch.origin,
-    engine: engine
-  }));
-  return {
+function toChannelCard(ch, engine, includeHeaders) {
+  var token = "gooodies://channel/" + encodeURIComponent(ch.key);
+  var item = {
     id: token,
     type: "url",
     mediaType: "other",
     title: ch.name,
     subtitle: ch.group,
-    description: ch.group + " · 专属直播源",
+    description: ch.group + " · Gooodies 直播",
     posterPath: ch.logo,
     coverUrl: ch.logo,
     detailPoster: ch.logo,
+    genreTitle: ch.group,
     duration: 0,
     isLive: true,
     live: true,
-    videoUrl: ch.url,
-    playerType: engine,
-    headers: headers,
-    customHeaders: headers,
+    playerType: engine || "app",
     link: token,
     externalUrl: token
   };
+  if (includeHeaders) {
+    var headers = buildHeaders(ch);
+    item.headers = headers;
+    item.customHeaders = headers;
+  }
+  return item;
 }
 
 async function loadChannelGroups(params) {
@@ -217,18 +213,14 @@ async function loadChannelGroups(params) {
   return order.map(function (g) {
     var list = groupMap[g];
     var firstLogo = (list[0] && list[0].logo) ? list[0].logo : "";
-    var link = "gooodies://group/" + encodeURIComponent(JSON.stringify({
-      group: g,
-      engine: engine,
-      source_url: String(params.source_url || DEFAULT_URL).trim() || DEFAULT_URL
-    }));
+    var link = "gooodies://group/" + encodeURIComponent(g);
     return {
       id: link,
       type: "url",
       mediaType: "other",
       title: g,
       subtitle: list.length + " 个频道",
-      description: g + " · 共 " + list.length + " 个频道（进入后选集播放）",
+      description: g + " · 共 " + list.length + " 个频道（点击进入选台播放）",
       posterPath: firstLogo,
       coverUrl: firstLogo,
       detailPoster: firstLogo,
@@ -251,7 +243,7 @@ async function loadOverseasHot(params) {
     return hotGroups.indexOf(ch.group) !== -1 || /4K/i.test(ch.name);
   });
   return list.slice(0, 100).map(function (ch) {
-    return toChannelCard(ch, engine);
+    return toChannelCard(ch, engine, false);
   });
 }
 
@@ -263,7 +255,7 @@ async function loadCctvSat(params) {
     return ch.group === "央視" || ch.group === "衛視" || /CCTV|衛視|卫视/i.test(ch.name);
   });
   return list.map(function (ch) {
-    return toChannelCard(ch, engine);
+    return toChannelCard(ch, engine, false);
   });
 }
 
@@ -276,90 +268,98 @@ async function searchChannels(params) {
   return all.filter(function (ch) {
     return ch.name.toLowerCase().indexOf(kw) !== -1 || ch.group.toLowerCase().indexOf(kw) !== -1;
   }).slice(0, 50).map(function (ch) {
-    return toChannelCard(ch, engine);
+    return toChannelCard(ch, engine, false);
   });
 }
 
 async function loadDetail(link) {
   var raw = String(link || "");
   if (raw.indexOf("gooodies://group/") === 0) {
-    try {
-      var gObj = JSON.parse(decodeURIComponent(raw.slice("gooodies://group/".length)));
-      var engine = gObj.engine === "system" ? "system" : "app";
-      var all = await fetchChannels({ source_url: gObj.source_url });
-      var list = all.filter(function (ch) { return ch.group === gObj.group; });
-      if (!list.length) return null;
-      var episodes = list.map(function (ch) {
-        return toChannelCard(ch, engine);
-      });
-      return {
-        id: raw,
-        type: "url",
-        mediaType: "other",
-        title: gObj.group,
-        posterPath: list[0].logo || "",
-        coverUrl: list[0].logo || "",
-        description: gObj.group + " · 共 " + list.length + " 个频道",
-        duration: 0,
-        isLive: true,
-        live: true,
-        videoUrl: list[0].url,
-        headers: buildHeaders(list[0]),
-        customHeaders: buildHeaders(list[0]),
-        playerType: engine,
-        link: raw,
-        episodeItems: episodes
-      };
-    } catch (e) {
-      return null;
-    }
+    var groupName = decodeURIComponent(raw.slice("gooodies://group/".length));
+    var all = await fetchChannels({});
+    var list = all.filter(function (ch) { return ch.group === groupName; });
+    if (!list.length) return null;
+    return {
+      id: raw,
+      type: "url",
+      mediaType: "other",
+      title: groupName,
+      posterPath: list[0].logo || "",
+      coverUrl: list[0].logo || "",
+      description: groupName + " · 共 " + list.length + " 个频道",
+      duration: 0,
+      isLive: true,
+      live: true,
+      playerType: "app",
+      link: raw,
+      episodeItems: list.map(function (ch) {
+        return toChannelCard(ch, "app", true);
+      })
+    };
   }
 
-  if (raw.indexOf("gooodies://ch/") === 0) {
-    try {
-      var ch = JSON.parse(decodeURIComponent(raw.slice("gooodies://ch/".length)));
-      var eng = ch.engine === "system" ? "system" : "app";
-      return toChannelCard(ch, eng);
-    } catch (e) {
-      return null;
+  if (raw.indexOf("gooodies://channel/") === 0) {
+    var key = decodeURIComponent(raw.slice("gooodies://channel/".length));
+    var allCh = await fetchChannels({});
+    var ch = null;
+    for (var i = 0; i < allCh.length; i++) {
+      if (allCh[i].key === key) { ch = allCh[i]; break; }
     }
+    return ch ? toChannelCard(ch, "app", true) : null;
   }
   return null;
 }
 
 async function loadResource(params) {
   params = params || {};
+  var engine = params.playerEngine === "system" ? "system" : "app";
   var raw = String(params.link || params.id || params.externalUrl || "");
-  if (raw.indexOf("gooodies://ch/") === 0) {
-    try {
-      var ch = JSON.parse(decodeURIComponent(raw.slice("gooodies://ch/".length)));
-      var headers = buildHeaders(ch);
-      return [{
-        name: ch.name + " · Gooodies",
-        description: ch.group + (headers.Referer ? (" · Ref: " + headers.Referer) : ""),
-        url: ch.url,
-        duration: 0,
-        isLive: true,
-        live: true,
-        headers: headers,
-        customHeaders: headers,
-        playerType: ch.engine === "system" ? "system" : "app"
-      }];
-    } catch (e) {}
-  }
+  if (raw.indexOf("gooodies://channel/") !== 0) return [];
 
-  if (params.videoUrl && /^https?:\/\//i.test(params.videoUrl)) {
-    var h = { "User-Agent": DEFAULT_UA };
-    return [{
-      name: "Gooodies 直播线路",
-      url: params.videoUrl,
+  var key = decodeURIComponent(raw.slice("gooodies://channel/".length));
+  var all = await fetchChannels(params);
+  var ch = null;
+  for (var i = 0; i < all.length; i++) {
+    if (all[i].key === key) { ch = all[i]; break; }
+  }
+  if (!ch) return [];
+
+  var streams = [];
+  var seen = {};
+  function pushStream(item, label) {
+    if (!item || !item.url || seen[item.url]) return;
+    seen[item.url] = true;
+    var headers = buildHeaders(item);
+    streams.push({
+      name: ch.name + " · " + label,
+      description: ch.group + (headers.Referer ? (" · Ref: " + headers.Referer) : ""),
+      url: item.url,
       duration: 0,
       isLive: true,
       live: true,
-      headers: h,
-      customHeaders: h,
-      playerType: "app"
-    }];
+      headers: headers,
+      customHeaders: headers,
+      playerType: engine
+    });
   }
-  return [];
+
+  pushStream(ch, "主线路");
+
+  if (ch.sourcesUrl) {
+    try {
+      var sResp = await Widget.http.get(ch.sourcesUrl, {
+        timeout: 6000,
+        headers: { "User-Agent": DEFAULT_UA }
+      });
+      var sText = typeof sResp.data === "string" ? sResp.data : String(sResp.data || "");
+      var extra = parseM3u(sText);
+      for (var j = 0; j < extra.length; j++) {
+        var mSrc = extra[j].url.match(/[?&]source=([^&]+)/);
+        var srcTag = mSrc ? mSrc[1] : ("备用" + (j + 1));
+        pushStream(extra[j], srcTag);
+      }
+    } catch (e) {}
+  }
+
+  return streams;
 }
