@@ -3,7 +3,7 @@ WidgetMetadata = {
   title: "115-Auto",
   description: "在电影/剧集详情页自动匹配 115 网盘文件，支持 proapi 真 4K 原画直链与全网盘搜自动转存",
   author: "EL|Eric",
-  version: "2.0.1",
+  version: "2.0.2",
   requiredVersion: "0.0.1",
   site: "https://115.com",
   detailCacheDuration: 60,
@@ -2024,12 +2024,12 @@ async function buildStreamSources(cookie, file, playMode, playerEngine, timeoutM
 
   if (playMode !== "hls") {
     try {
-      var pro = await getProapiDirectUrl(cookie, file.pickcode, timeoutMs || 10000);
-      if (pro && pro.url) {
+      var proUrl = await getProApiDownloadUrl(cookie, file.pickcode, timeoutMs || 10000);
+      if (proUrl) {
         out.push({
           name: filename,
           description: "115 · proapi 原画直链" + (sizeStr ? " · " + sizeStr : ""),
-          url: pro.url,
+          url: proUrl,
           playerType: playerEngine || "app",
           customHeaders: headers
         });
@@ -2211,9 +2211,14 @@ async function loadResource(params) {
     var files = firstDone[0] || [];
 
     var scored = [];
+    var seenLocalKey = {};
     for (var fi = 0; fi < files.length; fi++) {
       var file = files[fi];
       if (!isVideoFile(file.filename)) continue;
+      if (episodeNum > 0 && !matchesRequestedEpisode(file.filename, seasonNum, episodeNum)) continue;
+      var lkey = String(file.filename || "") + "|" + String(file.size || 0);
+      if (seenLocalKey[lkey]) continue;
+      seenLocalKey[lkey] = true;
       var showInfo = await resolveShowTitle(cookie, file, contextForMatch);
       if (!showInfo || !showInfo.title) {
         var cleaned = normalizeMovieTitle(file.filename);
