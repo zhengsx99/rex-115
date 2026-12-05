@@ -1,25 +1,18 @@
-// ==================== 央视高清 & 4K 直播模块 v1.0.0 ====================
-// 特性：
-//   1. 动态拉取开源实时更新的央视 / 4K 超高清 / 热门卫视直播源（无需手动维护失效链接）
-//   2. 支持「IPv4 通用」与「IPv4 + IPv6 聚合」切换（国内宽带/5G 开 IPv6 后 4K 极稳）
-//   3. 同频道自动聚合多条备用线路，播卡或打不开时可在播放器里直接切线
-//   4. 内置搜索入口，支持按频道名快速搜索
-
 WidgetMetadata = {
   id: "cctv_4k_hd",
   title: "央视高清 4K",
-  description: "央视 CCTV-1~17 高清、CCTV-4K/8K 及各大卫视 4K 超高清直播（多线路自动聚合）",
+  description: "央视 CCTV-1~17、CCTV-4K、热门卫视与 4K/8K 超高清直播（对照 APTV 架构重写：支持逐台 UA/Referer 与 IPv4+IPv6 多线切换）",
   author: "zsx",
-  version: "1.0.6",
-  requiredVersion: "0.0.1",
   site: "https://tv.cctv.com",
-  detailCacheDuration: 30,
+  version: "2.0.0",
+  requiredVersion: "0.0.1",
+  detailCacheDuration: 0,
 
   globalParams: [
     {
       name: "netMode",
       title: "网络源模式",
-      description: "默认同时聚合 IPv4 + IPv6 全部可用线路，播放器「选集」里可直接切",
+      description: "默认同时聚合 IPv4 + IPv6（APTV 源优先），播放器内可切线路",
       type: "enumeration",
       value: "both",
       enumOptions: [
@@ -31,53 +24,30 @@ WidgetMetadata = {
     {
       name: "playerEngine",
       title: "播放器内核",
+      description: "直播流建议内置播放器（app），部分 HTTPS 流也可切系统播放器",
       type: "enumeration",
       value: "app",
       enumOptions: [
-        { title: "App 内置播放器（推荐）", value: "app" },
-        { title: "系统原生播放器", value: "system" }
+        { title: "内置播放器（推荐）", value: "app" },
+        { title: "系统播放器", value: "system" }
       ]
-    },
-    {
-      name: "customM3u",
-      title: "自定义 M3U 订阅（可选）",
-      description: "留空使用内置实时源；也可填入你自己的 M3U 链接优先解析",
-      type: "input",
-      value: "",
-      placeholder: "https://.../live.m3u"
     }
   ],
-
-  search: {
-    title: "搜频道",
-    functionName: "searchChannels",
-    params: [
-      {
-        name: "keyword",
-        title: "频道名称",
-        type: "input",
-        value: "",
-        placeholder: "例如：CCTV1、4K、体育、电影"
-      }
-    ]
-  },
 
   modules: [
     {
       id: "uhd4k",
       title: "4K 超高清",
-      description: "CCTV-4K / 8K 及各大卫视 4K 超高清直播",
+      description: "CCTV-4K / 8K、北京/东方/湖南/浙江/江苏/广东等 4K 超高清频道",
       functionName: "load4kChannels",
-      type: "video",
       cacheDuration: 60,
       params: []
     },
     {
       id: "cctv",
       title: "央视频道 HD",
-      description: "CCTV-1 ~ CCTV-17、CGTN 等央视全套高清直播",
+      description: "CCTV-1 ~ CCTV-17、CGTN、CHC 电影等央视全套直播",
       functionName: "loadCctvChannels",
-      type: "video",
       cacheDuration: 60,
       params: []
     },
@@ -86,39 +56,65 @@ WidgetMetadata = {
       title: "热门卫视 HD",
       description: "北京、东方、湖南、浙江、江苏、广东等省级卫视",
       functionName: "loadSatelliteChannels",
-      type: "video",
       cacheDuration: 60,
       params: []
+    },
+    {
+      id: "loadResource",
+      title: "央视高清播放线路",
+      description: "按频道自带 User-Agent 与 Referer 解析直播流",
+      functionName: "loadResource",
+      type: "stream",
+      cacheDuration: 0,
+      params: []
     }
-  ]
+  ],
+
+  search: {
+    title: "搜频道",
+    functionName: "searchChannels",
+    cacheDuration: 60,
+    params: [
+      {
+        name: "keyword",
+        title: "频道名",
+        type: "input",
+        description: "例如：CCTV-1、CCTV-5、4K、湖南卫视",
+        placeholders: [
+          { title: "CCTV-1", value: "CCTV-1" },
+          { title: "CCTV-5", value: "CCTV-5" },
+          { title: "4K", value: "4K" },
+          { title: "湖南卫视", value: "湖南卫视" }
+        ]
+      }
+    ]
+  }
 };
 
 var SOURCES_IPV4 = [
+  "https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u",
   "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/cn.m3u",
   "https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_cctv.m3u8",
   "https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_province.m3u8",
   "https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u",
-  "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u",
-  "https://live.zbds.org/tv/iptv4.m3u"
+  "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u"
 ];
-
-var PLAY_HEADERS = {
-  "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
-};
 
 var SOURCES_IPV6 = [
   "https://live.fanmingming.cn/tv/m3u/ipv6.m3u",
   "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv6/result.m3u",
-  "https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv6.m3u",
-  "https://m3u.ibert.me/fmml_ipv6.m3u"
+  "https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv6.m3u"
 ];
 
-var _playlistCache = { ts: 0, key: "", channels: [] };
+var DEFAULT_UA = "AptvPlayer-UA";
+
+var CCTV_FALLBACK_LOGO = "https://gitee.com/mytv-android/myTVlogo/raw/main/img/CCTV1.png";
+
+var _cache = { ts: 0, mode: "", channels: [] };
 
 function normalizeChannelName(raw) {
   var s = String(raw || "").trim();
   s = s.replace(/\s*[\(\[（【][^\)\]）】]*[\)\]）】]\s*/g, " ").replace(/\s+/g, " ").trim();
-  // 统一常见 CCTV 命名，便于聚合同频道多条线路
   var m = s.match(/^CCTV[-\s]?(\d+\+?)(.*)$/i);
   if (m) {
     var num = m[1].toUpperCase();
@@ -132,49 +128,54 @@ function normalizeChannelName(raw) {
 }
 
 function channelGroupKey(name) {
-  var u = String(name || "").toUpperCase().replace(/\s+/g, "");
-  if (u.indexOf("CCTV4K") !== -1 || u.indexOf("CCTV-4K") !== -1) return "CCTV4K";
-  if (u.indexOf("CCTV8K") !== -1 || u.indexOf("CCTV-8K") !== -1) return "CCTV8K";
-  var m = u.match(/^CCTV[-]?(\d+\+?)/);
-  if (m) {
-    if (u.indexOf("4K") !== -1) return "CCTV" + m[1] + "4K";
-    return "CCTV" + m[1];
-  }
-  return u.replace(/高清|超清|HD|FHD|1080P|频道/gi, "");
+  var s = String(name || "").toUpperCase().replace(/\s+/g, "");
+  var m = s.match(/^CCTV-?(\d+\+?|4K|8K)/);
+  if (m) return "CCTV-" + m[1];
+  return s.replace(/超高清|高清|HD|频道|综合|财经|综艺|中文国际|体育|电影|国防军事|电视剧|纪录|科教|戏曲|社会与法|新闻|少儿|音乐|奥林匹克|农业农村/g, "");
 }
 
-function guessLogo(name, tvgLogo) {
-  if (tvgLogo && /^https?:\/\//i.test(tvgLogo)) return tvgLogo;
-  var u = String(name || "").toUpperCase();
-  var m = u.match(/CCTV[-\s]?(\d+\+?)/);
-  if (m) {
-    var code = m[1].replace("+", "plus");
-    return "https://live.fanmingming.cn/tv/CCTV" + code + ".png";
+function guessLogo(name, rawLogo) {
+  if (rawLogo && /^https?:\/\//i.test(rawLogo)) return rawLogo;
+  var key = channelGroupKey(name).replace("-", "");
+  if (/^CCTV\d+$/i.test(key)) {
+    return "https://gitee.com/mytv-android/myTVlogo/raw/main/img/" + key.toUpperCase() + ".png";
   }
-  if (u.indexOf("4K") !== -1 && u.indexOf("CCTV") !== -1) return "https://live.fanmingming.cn/tv/CCTV4K.png";
-  if (u.indexOf("8K") !== -1 && u.indexOf("CCTV") !== -1) return "https://live.fanmingming.cn/tv/CCTV8K.png";
-  var clean = String(name || "").replace(/\s*(4K|8K|HD|高清|超高清).*$/i, "").trim();
-  return "https://live.fanmingming.cn/tv/" + encodeURIComponent(clean) + ".png";
+  return CCTV_FALLBACK_LOGO;
 }
 
-function parseM3uText(text) {
+function is4kChannel(name, group) {
+  return /4K|8K|超高清/i.test(name) || /4K|8K/i.test(group);
+}
+
+function isCctvChannel(name, group) {
+  return /^(CCTV|CGTN|CHC|CETV)/i.test(name) || /央视|CCTV|CGTN/i.test(group);
+}
+
+function isSatelliteChannel(name, group) {
+  return /卫视/i.test(name) || /卫视/i.test(group);
+}
+
+function parseExtinfAttr(line, attr) {
+  var re = new RegExp(attr + '="([^"]*)"', "i");
+  var m = line.match(re);
+  return m ? m[1].trim() : "";
+}
+
+function parseM3u(text) {
+  var lines = String(text || "").split(/\r?\n/);
   var out = [];
-  if (!text) return out;
-  var lines = String(text).split(/\r?\n/);
   var curMeta = null;
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i].trim();
     if (!line) continue;
-    if (line.indexOf("#EXTINF") === 0) {
+    if (line.indexOf("#EXTINF:") === 0) {
       var commaIdx = line.lastIndexOf(",");
-      var rawName = commaIdx !== -1 ? line.slice(commaIdx + 1).trim() : "";
-      var logoM = line.match(/tvg-logo="([^"]+)"/i);
-      var grpM = line.match(/group-title="([^"]+)"/i);
-      curMeta = {
-        rawName: rawName,
-        logo: logoM ? logoM[1] : "",
-        group: grpM ? grpM[1] : ""
-      };
+      var rawName = commaIdx >= 0 ? line.slice(commaIdx + 1).trim() : "";
+      var logo = parseExtinfAttr(line, "tvg-logo");
+      var group = parseExtinfAttr(line, "group-title");
+      var ua = parseExtinfAttr(line, "http-user-agent");
+      var referer = parseExtinfAttr(line, "http-referer");
+      curMeta = { rawName: rawName, logo: logo, group: group, ua: ua, referer: referer };
     } else if (line.charAt(0) !== "#" && /^https?:\/\//i.test(line)) {
       var isDeadHost = /zby\.130519\.xyz|\.edu\.cn\//i.test(line);
       if (curMeta && curMeta.rawName && !isDeadHost) {
@@ -183,204 +184,336 @@ function parseM3uText(text) {
           rawName: curMeta.rawName,
           logo: guessLogo(curMeta.rawName, curMeta.logo),
           group: curMeta.group || "",
-          url: line
+          url: line,
+          ua: curMeta.ua || "",
+          referer: curMeta.referer || ""
         });
       }
       curMeta = null;
-    } else if (line.charAt(0) === "#") {
-      // 跳过被注释掉的失效地址（例如 #http://...）
-      if (/^#https?:\/\//i.test(line)) curMeta = null;
     }
   }
   return out;
 }
 
+async function fetchOneM3u(url) {
+  try {
+    var resp = await Widget.http.get(url, {
+      timeout: 8000,
+      headers: { "User-Agent": "Mozilla/5.0" }
+    });
+    var text = typeof resp.data === "string" ? resp.data : String(resp.data || "");
+    if (text.indexOf("#EXTINF") === -1) return [];
+    return parseM3u(text);
+  } catch (e) {
+    return [];
+  }
+}
+
+function buildStreamHeaders(stream) {
+  var h = {
+    "User-Agent": (stream && stream.ua) ? stream.ua : DEFAULT_UA
+  };
+  if (stream && stream.referer) {
+    var ref = stream.referer.replace(/^https:\/([^\/])/, "https://$1");
+    h["Referer"] = ref;
+  }
+  return h;
+}
+
+function sortStreams(streams) {
+  var deadIpRe = /\/\/(69\.30\.245\.50|198\.204\.240\.250|74\.91\.26\.218|198\.204\.228\.26|173\.208\.234\.146|192\.151\.150\.154|204\.12\.221\.218|113\.90\.154\.189|221\.7\.175\.154|110\.72\.84\.44|175\.8\.28\.207|112\.27\.235\.94|38\.75\.136\.137|63\.141\.230\.178)[:\/]/;
+  return streams.slice().sort(function (a, b) {
+    function score(s) {
+      var u = s.url || "";
+      var sc = 0;
+      var isV6 = u.indexOf("[") !== -1;
+      if (deadIpRe.test(u)) sc -= 80;
+      if (s.ua && s.ua.indexOf("AptvPlayer") !== -1) sc += 60;
+      if (u.indexOf("101.35.240.114") !== -1) sc += 50;
+      if (!isV6 && /^https:\/\//i.test(u)) sc += 40;
+      if (!isV6 && /\.m3u8(\?|$)/i.test(u)) sc += 20;
+      if (isV6) sc += 10;
+      if (/\.php(\?|$)/i.test(u) && u.indexOf("101.35.240.114") === -1) sc -= 10;
+      return sc;
+    }
+    return score(b) - score(a);
+  });
+}
+
 async function fetchAllChannels(params) {
   params = params || {};
   var netMode = params.netMode || "both";
-  var customM3u = String(params.customM3u || "").trim();
-  var cacheKey = netMode + "|" + customM3u;
-  if (_playlistCache.key === cacheKey && (Date.now() - _playlistCache.ts) < 5 * 60 * 1000 && _playlistCache.channels.length > 0) {
-    return _playlistCache.channels;
+  var now = Date.now();
+  if (_cache.channels.length && _cache.mode === netMode && (now - _cache.ts) < 60000) {
+    return _cache.channels;
   }
 
-  var urls = [];
-  if (customM3u && /^https?:\/\//i.test(customM3u)) urls.push(customM3u);
-  if (netMode === "ipv4" || netMode === "both") urls = urls.concat(SOURCES_IPV4);
-  if (netMode === "ipv6" || netMode === "both") urls = urls.concat(SOURCES_IPV6);
+  var sourceUrls = [];
+  if (netMode === "ipv4") {
+    sourceUrls = SOURCES_IPV4.slice();
+  } else if (netMode === "ipv6") {
+    sourceUrls = SOURCES_IPV6.slice();
+  } else {
+    sourceUrls = SOURCES_IPV4.concat(SOURCES_IPV6);
+  }
 
-  var texts = await Promise.all(urls.map(function (u) {
-    return Widget.http.get(u, {
-      headers: { "User-Agent": "Mozilla/5.0" },
-      timeout: 8000
-    }).then(function (r) {
-      return r && r.data ? String(r.data) : "";
-    }).catch(function () { return ""; });
-  }));
-
+  var results = await Promise.all(sourceUrls.map(fetchOneM3u));
   var map = {};
-  var orderedKeys = [];
-  for (var t = 0; t < texts.length; t++) {
-    var parsed = parseM3uText(texts[t]);
+  var order = [];
+
+  for (var r = 0; r < results.length; r++) {
+    var parsed = results[r];
     for (var i = 0; i < parsed.length; i++) {
       var ch = parsed[i];
       if (netMode === "ipv6" && ch.url.indexOf("[") === -1) continue;
       var gkey = channelGroupKey(ch.name);
-      if (!gkey) continue;
+      if (is4kChannel(ch.name, ch.group) && gkey.indexOf("4K") === -1 && gkey.indexOf("8K") === -1) {
+        gkey = gkey + "_4K";
+      }
       if (!map[gkey]) {
         map[gkey] = {
           key: gkey,
           name: ch.name,
           logo: ch.logo,
           group: ch.group,
-          urls: []
+          streams: [],
+          urlSet: {}
         };
-        orderedKeys.push(gkey);
+        order.push(gkey);
       }
-      if (map[gkey].urls.indexOf(ch.url) === -1) {
-        map[gkey].urls.push(ch.url);
+      if (!map[gkey].urlSet[ch.url]) {
+        map[gkey].urlSet[ch.url] = true;
+        map[gkey].streams.push({
+          url: ch.url,
+          ua: ch.ua,
+          referer: ch.referer,
+          group: ch.group
+        });
+      }
+      if (ch.name.length < map[gkey].name.length && /CCTV-\d+/.test(ch.name)) {
+        map[gkey].name = ch.name;
       }
     }
   }
 
-  var list = orderedKeys.map(function (k) { return map[k]; });
-  _playlistCache = { ts: Date.now(), key: cacheKey, channels: list };
-  return list;
+  var merged = [];
+  for (var k = 0; k < order.length; k++) {
+    var item = map[order[k]];
+    if (item && item.streams.length) merged.push(item);
+  }
+
+  _cache = { ts: now, mode: netMode, channels: merged };
+  return merged;
 }
 
-function sortStreamUrls(urls) {
-  var deadIpRe = /\/\/(69\.30\.245\.50|198\.204\.240\.250|74\.91\.26\.218|198\.204\.228\.26|173\.208\.234\.146|192\.151\.150\.154|204\.12\.221\.218|113\.90\.154\.189|221\.7\.175\.154|110\.72\.84\.44|175\.8\.28\.207|112\.27\.235\.94|38\.75\.136\.137|63\.141\.230\.178)[:\/]/;
-  return urls.slice().sort(function (a, b) {
-    function score(u) {
-      var s = 0;
-      var isV6 = u.indexOf("[") !== -1;
-      if (deadIpRe.test(u)) s -= 50;
-      if (!isV6 && /^https:\/\//i.test(u)) s += 40;
-      if (!isV6 && /\.m3u8(\?|$)/i.test(u)) s += 20;
-      if (isV6) s += 10;
-      if (/\.php(\?|$)/i.test(u)) s -= 10;
-      return s;
-    }
-    return score(b) - score(a);
-  });
+function cctvSortScore(name) {
+  var m = name.match(/^CCTV-(\d+)/i);
+  if (m) return parseInt(m[1], 10);
+  if (/4K/i.test(name)) return 50;
+  if (/8K/i.test(name)) return 51;
+  if (/CGTN/i.test(name)) return 70;
+  return 99;
 }
 
 function buildChannelCards(channels, playerEngine) {
   var engine = playerEngine === "system" ? "system" : "app";
   return channels.map(function (ch) {
-    var sorted = sortStreamUrls(ch.urls);
-    var lineCount = sorted.length;
+    var sorted = sortStreams(ch.streams).slice(0, 20);
+    var first = sorted[0];
+    var headers = buildStreamHeaders(first);
     var payload = JSON.stringify({
       name: ch.name,
       logo: ch.logo,
-      urls: sorted.slice(0, 20),
+      streams: sorted,
       engine: engine
     });
+    var link = "cctv4k://channel/" + encodeURIComponent(payload);
     return {
-      id: "tv_" + ch.key,
+      id: link,
       type: "url",
-      mediaType: "tv",
+      mediaType: "other",
       title: ch.name,
-      subtitle: "直播 · " + lineCount + " 条线路",
-      description: ch.group ? (ch.group + " · 共 " + lineCount + " 条备用线路") : ("共 " + lineCount + " 条备用线路"),
+      subtitle: "直播 · " + sorted.length + " 条线路",
+      description: ch.group ? (ch.group + " · 共 " + sorted.length + " 条线路") : ("共 " + sorted.length + " 条线路"),
       posterPath: ch.logo,
       coverUrl: ch.logo,
-      videoUrl: sorted[0],
+      detailPoster: ch.logo,
+      duration: 0,
+      isLive: true,
+      live: true,
+      videoUrl: first.url,
       playerType: engine,
-      customHeaders: PLAY_HEADERS,
-      link: "cctv4k://" + encodeURIComponent(payload)
+      headers: headers,
+      customHeaders: headers,
+      link: link,
+      externalUrl: link
     };
   });
 }
 
-function is4kChannel(ch) {
-  var s = (ch.name + " " + ch.group).toUpperCase();
-  return s.indexOf("4K") !== -1 || s.indexOf("8K") !== -1 || s.indexOf("超高清") !== -1;
-}
-
-function isCctvChannel(ch) {
-  var s = (ch.name + " " + ch.group).toUpperCase();
-  return s.indexOf("CCTV") !== -1 || s.indexOf("CGTN") !== -1 || s.indexOf("央视") !== -1;
-}
-
-function isSatelliteChannel(ch) {
-  var s = ch.name + " " + ch.group;
-  return s.indexOf("卫视") !== -1 && !is4kChannel(ch);
-}
-
-function sortCctv(a, b) {
-  function rank(name) {
-    var u = String(name || "").toUpperCase();
-    if (u.indexOf("4K") !== -1) return -2;
-    if (u.indexOf("8K") !== -1) return -1;
-    var m = u.match(/CCTV[-\s]?(\d+)/);
-    if (m) return Number(m[1]) + (u.indexOf("+") !== -1 ? 0.5 : 0);
-    return 999;
-  }
-  return rank(a.name) - rank(b.name);
-}
-
 async function load4kChannels(params) {
   var all = await fetchAllChannels(params);
-  var list = all.filter(is4kChannel);
-  list.sort(sortCctv);
-  return buildChannelCards(list, params && params.playerEngine);
+  var list = all.filter(function (ch) {
+    return is4kChannel(ch.name, ch.group);
+  });
+  list.sort(function (a, b) {
+    var aCctv = /CCTV/i.test(a.name) ? 0 : 1;
+    var bCctv = /CCTV/i.test(b.name) ? 0 : 1;
+    if (aCctv !== bCctv) return aCctv - bCctv;
+    return a.name.localeCompare(b.name, "zh-CN");
+  });
+  return buildChannelCards(list, (params || {}).playerEngine);
 }
 
 async function loadCctvChannels(params) {
   var all = await fetchAllChannels(params);
-  var list = all.filter(function (ch) { return isCctvChannel(ch) && !is4kChannel(ch); });
-  list.sort(sortCctv);
-  return buildChannelCards(list, params && params.playerEngine);
+  var list = all.filter(function (ch) {
+    return isCctvChannel(ch.name, ch.group);
+  });
+  list.sort(function (a, b) {
+    return cctvSortScore(a.name) - cctvSortScore(b.name);
+  });
+  return buildChannelCards(list, (params || {}).playerEngine);
 }
 
 async function loadSatelliteChannels(params) {
   var all = await fetchAllChannels(params);
-  var list = all.filter(isSatelliteChannel);
-  return buildChannelCards(list, params && params.playerEngine);
+  var list = all.filter(function (ch) {
+    return isSatelliteChannel(ch.name, ch.group) && !is4kChannel(ch.name, ch.group);
+  });
+  return buildChannelCards(list, (params || {}).playerEngine);
 }
 
 async function searchChannels(params) {
   params = params || {};
   var kw = String(params.keyword || "").trim().toLowerCase();
+  if (!kw) return [];
   var all = await fetchAllChannels(params);
-  var list = kw ? all.filter(function (ch) {
-    return ch.name.toLowerCase().indexOf(kw) !== -1 || ch.group.toLowerCase().indexOf(kw) !== -1;
-  }) : all;
-  return buildChannelCards(list.slice(0, 60), params.playerEngine);
+  var matched = all.filter(function (ch) {
+    return ch.name.toLowerCase().indexOf(kw) !== -1 ||
+      ch.group.toLowerCase().indexOf(kw) !== -1;
+  });
+  return buildChannelCards(matched.slice(0, 40), params.playerEngine);
 }
 
 async function loadDetail(link) {
   try {
-    if (!link || String(link).indexOf("cctv4k://") !== 0) return null;
-    var payload = JSON.parse(decodeURIComponent(String(link).slice("cctv4k://".length)));
-    var urls = Array.isArray(payload.urls) ? payload.urls : [];
+    var prefix = "cctv4k://channel/";
+    var raw = String(link || "");
+    if (raw.indexOf(prefix) !== 0) return null;
+    var payload = JSON.parse(decodeURIComponent(raw.slice(prefix.length)));
+    var streams = payload.streams || [];
     var engine = payload.engine === "system" ? "system" : "app";
 
-    var episodes = urls.map(function (u, idx) {
+    var episodes = streams.map(function (st, idx) {
+      var headers = buildStreamHeaders(st);
+      var lineToken = "cctv4k://line/" + encodeURIComponent(JSON.stringify({
+        name: payload.name,
+        idx: idx + 1,
+        url: st.url,
+        ua: st.ua || DEFAULT_UA,
+        referer: st.referer || "",
+        engine: engine
+      }));
       return {
-        id: "line_" + (idx + 1),
+        id: lineToken,
         type: "url",
-        title: "线路 " + (idx + 1) + (u.indexOf("[") !== -1 ? " (IPv6)" : " (IPv4)"),
-        videoUrl: u,
+        mediaType: "other",
+        title: "线路 " + (idx + 1) + (st.url.indexOf("[") !== -1 ? " (IPv6)" : " (IPv4)"),
+        duration: 0,
+        isLive: true,
+        live: true,
+        videoUrl: st.url,
         playerType: engine,
-        customHeaders: PLAY_HEADERS
+        headers: headers,
+        customHeaders: headers,
+        link: lineToken,
+        externalUrl: lineToken
       };
     });
+
+    var first = streams[0] || { url: "" };
+    var firstHeaders = buildStreamHeaders(first);
     return {
-      id: "detail_" + payload.name,
+      id: raw,
       type: "url",
-      mediaType: "tv",
+      mediaType: "other",
       title: payload.name,
       posterPath: payload.logo,
       coverUrl: payload.logo,
-      description: "共 " + episodes.length + " 条备用线路（含 IPv4+IPv6），无法播放时点右下角「选集」切线",
-      videoUrl: urls[0] || "",
+      detailPoster: payload.logo,
+      description: "共 " + episodes.length + " 条备用线路（APTV + IPv4 + IPv6），无法播放时点右下角「选集」切线",
+      duration: 0,
+      isLive: true,
+      live: true,
+      videoUrl: first.url,
       playerType: engine,
-      customHeaders: PLAY_HEADERS,
+      headers: firstHeaders,
+      customHeaders: firstHeaders,
+      link: raw,
+      externalUrl: raw,
       episodeItems: episodes
     };
   } catch (e) {
     return null;
   }
+}
+
+async function loadResource(params) {
+  params = params || {};
+  var raw = String(params.link || params.id || params.externalUrl || "");
+  if (raw.indexOf("cctv4k://line/") === 0) {
+    try {
+      var lineObj = JSON.parse(decodeURIComponent(raw.slice("cctv4k://line/".length)));
+      var headers = buildStreamHeaders(lineObj);
+      return [{
+        name: (lineObj.name || "直播") + " · 线路 " + (lineObj.idx || 1),
+        description: "UA: " + headers["User-Agent"] + (headers.Referer ? (" · Ref: " + headers.Referer) : ""),
+        url: lineObj.url,
+        duration: 0,
+        isLive: true,
+        live: true,
+        customHeaders: headers,
+        headers: headers,
+        playerType: lineObj.engine === "system" ? "system" : "app"
+      }];
+    } catch (e) {}
+  }
+
+  if (raw.indexOf("cctv4k://channel/") === 0) {
+    try {
+      var chObj = JSON.parse(decodeURIComponent(raw.slice("cctv4k://channel/".length)));
+      var engine = chObj.engine === "system" ? "system" : "app";
+      return (chObj.streams || []).slice(0, 12).map(function (st, idx) {
+        var headers = buildStreamHeaders(st);
+        return {
+          name: (chObj.name || "直播") + " · 线路 " + (idx + 1) + (st.url.indexOf("[") !== -1 ? " (IPv6)" : " (IPv4)"),
+          description: "UA: " + headers["User-Agent"],
+          url: st.url,
+          duration: 0,
+          isLive: true,
+          live: true,
+          customHeaders: headers,
+          headers: headers,
+          playerType: engine
+        };
+      });
+    } catch (e) {}
+  }
+
+  if (params.videoUrl && /^https?:\/\//i.test(params.videoUrl)) {
+    var h = { "User-Agent": DEFAULT_UA };
+    return [{
+      name: "默认直播线路",
+      url: params.videoUrl,
+      duration: 0,
+      isLive: true,
+      live: true,
+      customHeaders: h,
+      headers: h,
+      playerType: "app"
+    }];
+  }
+
+  return [];
 }
