@@ -3,7 +3,7 @@ WidgetMetadata = {
   title: "115-Auto",
   description: "在电影/剧集详情页自动匹配 115 网盘文件，支持 proapi 真 4K 原画直链与全网盘搜自动转存",
   author: "EL|Eric",
-  version: "2.0.4",
+  version: "2.0.5",
   requiredVersion: "0.0.1",
   site: "https://115.com",
   detailCacheDuration: 60,
@@ -2182,7 +2182,7 @@ async function loadResource(params) {
 
     if (searchKeywords.length === 0) return [];
 
-    var netTimeoutMs = Math.max(12000, Math.min(timeoutMs, 15000));
+    var netTimeoutMs = Math.min(timeoutMs, 6500);
     var netKeywords = [];
     for (var nki = 0; nki < searchKeywords.length; nki++) {
       var ck = cleanSearchTitle(searchKeywords[nki]);
@@ -2190,12 +2190,11 @@ async function loadResource(params) {
       var nsk = ck.replace(/\s+/g, "");
       if (nsk && netKeywords.indexOf(nsk) === -1) netKeywords.push(nsk);
     }
-    netKeywords = netKeywords.slice(0, 3);
+    netKeywords = netKeywords.slice(0, 2);
     var searchQ = netKeywords[0] || cleanSearchTitle(searchKeywords[0]);
 
     var tgChs = String(params.tgChannels || "QukanMovie,Channel_Shares_115,taoxgzy,Lsp115").trim();
     var pansouUrl = String(params.pansouUrl || "https://haosouku.com/api/search").trim();
-    var backupPansou = (pansouUrl.indexOf("so.252035.xyz") === -1) ? "https://so.252035.xyz/api/search" : "";
     var needNet = params.enableNetSearch !== "off";
 
     var netTasks = [];
@@ -2204,10 +2203,7 @@ async function loadResource(params) {
       for (var j = 0; j < netKeywords.length; j++) {
         netTasks.push(searchPanSou115(pansouUrl, netKeywords[j], netTimeoutMs).catch(function () { return []; }));
       }
-      if (backupPansou) {
-        netTasks.push(searchPanSou115(backupPansou, searchQ, netTimeoutMs).catch(function () { return []; }));
-      }
-      tgTasks.push(searchTgChannels115(tgChs, searchQ, Math.min(netTimeoutMs, 6000)).catch(function () { return []; }));
+      tgTasks.push(searchTgChannels115(tgChs, searchQ, Math.min(netTimeoutMs, 4500)).catch(function () { return []; }));
     }
 
     var localTask = (async function () {
@@ -2225,8 +2221,8 @@ async function loadResource(params) {
     var firstDone = await Promise.all([localTask, Promise.all(netTasks), Promise.all(tgTasks)]);
     var files = firstDone[0] || [];
 
-    var scored = [];
     var seenLocalKey = {};
+    var filteredFiles = [];
     for (var fi = 0; fi < files.length; fi++) {
       var file = files[fi];
       if (!isVideoFile(file.filename)) continue;
@@ -2234,15 +2230,18 @@ async function loadResource(params) {
       var lkey = String(file.filename || "") + "|" + String(file.size || 0);
       if (seenLocalKey[lkey]) continue;
       seenLocalKey[lkey] = true;
+      filteredFiles.push(file);
+    }
+    var scored = (await Promise.all(filteredFiles.slice(0, 20).map(async function (file) {
       var showInfo = await resolveShowTitle(cookie, file, contextForMatch);
       if (!showInfo || !showInfo.title) {
         var cleaned = normalizeMovieTitle(file.filename);
         if (cleaned.length >= 2) showInfo = { type: "movie", title: cleaned };
-        else continue;
+        else return null;
       }
       var sc = scoreFile(file, showInfo, targetSeason, targetEpisode);
-      if (sc >= 0) scored.push({ file: file, showInfo: showInfo, score: sc });
-    }
+      return sc >= 0 ? { file: file, showInfo: showInfo, score: sc } : null;
+    }))).filter(function (x) { return !!x; });
     scored.sort(function (a, b) { return b.score - a.score; });
 
     var aggregateOn = params.aggregateSearch !== "off";
@@ -2294,18 +2293,17 @@ async function loadResource(params) {
       shareItems.sort(function (a, b) {
         return scoreShareNote(b.note, seasonNum, episodeNum) - scoreShareNote(a.note, seasonNum, episodeNum);
       });
-      var maxTry = Math.min(24, shareItems.length);
-      for (var batchStart = 0; batchStart < maxTry && out.length < maxTotal; batchStart += 8) {
-        var batch = shareItems.slice(batchStart, Math.min(batchStart + 8, maxTry));
-        var shareResolved = await Promise.all(batch.map(function (si) {
-          return saveAndResolve115Share(cookie, si, cleanCid, qualityPref, dvPolicy, seasonNum, episodeNum, playMode, playerEngine, timeoutMs, searchKeywords);
-        }));
-        for (var sk = 0; sk < shareResolved.length; sk++) {
-          var sr = shareResolved[sk];
-          if (sr && sr.url) {
-            pushUniqueOut(sr);
-            if (out.length >= maxTotal) break;
-          }
+      var shareTimeoutMs = Math.min(timeoutMs, 5500);
+      var maxTry = Math.min(10, shareItems.length);
+      var batch = shareItems.slice(0, maxTry);
+      var shareResolved = await Promise.all(batch.map(function (si) {
+        return saveAndResolve115Share(cookie, si, cleanCid, qualityPref, dvPolicy, seasonNum, episodeNum, playMode, playerEngine, shareTimeoutMs, searchKeywords);
+      }));
+      for (var sk = 0; sk < shareResolved.length; sk++) {
+        var sr = shareResolved[sk];
+        if (sr && sr.url) {
+          pushUniqueOut(sr);
+          if (out.length >= maxTotal) break;
         }
       }
     }
