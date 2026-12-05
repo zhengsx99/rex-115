@@ -3,7 +3,7 @@ WidgetMetadata = {
   title: "115-Auto",
   description: "在电影/剧集详情页自动匹配 115 网盘文件，支持 proapi 真 4K 原画直链与全网盘搜自动转存",
   author: "EL|Eric",
-  version: "2.0.6",
+  version: "2.0.7",
   requiredVersion: "0.0.1",
   site: "https://115.com",
   detailCacheDuration: 60,
@@ -1973,10 +1973,11 @@ async function saveAndResolve115Share(cookie, shareItem, targetCid, qualityPref,
     var shareUserId = collected.userId || "";
     if (rawVideos.length === 0) return { _failReason: "snap_0" };
 
+    var noteMatchesTitle = Boolean(shareItem && shareItem.note && targetTitles && targetTitles.length > 0 && matchesAnyTitle(shareItem.note, targetTitles));
     var videos = [];
     for (var i = 0; i < rawVideos.length; i++) {
       var v = rawVideos[i];
-      if (targetTitles && targetTitles.length > 0 && !matchesAnyTitle(v.name + " " + (v.folderName || ""), targetTitles)) continue;
+      if (!noteMatchesTitle && targetTitles && targetTitles.length > 0 && !matchesAnyTitle(v.name + " " + (v.folderName || ""), targetTitles)) continue;
       if (!(episode > 0) && /s\d+e\d+|第\s*\d+\s*[集期话話]/i.test(v.name)) continue;
       videos.push({
         fid: v.fid,
@@ -2089,6 +2090,10 @@ async function fetchTmdbTitlesCompat(params) {
       if (tr && tr.iso_639_1 === "zh" && tr.iso_3166_1 === "CN" && tr.data) {
         var zhName = tr.data.title || tr.data.name || "";
         if (zhName && out.indexOf(zhName) === -1) out.push(zhName);
+      }
+      if (tr && tr.iso_639_1 === "en" && tr.data) {
+        var enName = tr.data.title || tr.data.name || "";
+        if (enName && out.indexOf(enName) === -1) out.push(enName);
       }
     }
     if (data && (data.original_title || data.original_name)) {
@@ -2299,7 +2304,7 @@ async function loadResource(params) {
         return scoreShareNote(b.note, seasonNum, episodeNum) - scoreShareNote(a.note, seasonNum, episodeNum);
       });
       var shareTimeoutMs = Math.min(timeoutMs, 5500);
-      var maxTry = Math.min(10, shareItems.length);
+      var maxTry = Math.min(15, shareItems.length);
       var batch = shareItems.slice(0, maxTry);
       var shareResolved = await Promise.all(batch.map(function (si) {
         return saveAndResolve115Share(cookie, si, cleanCid, qualityPref, dvPolicy, seasonNum, episodeNum, playMode, playerEngine, shareTimeoutMs, searchKeywords);
