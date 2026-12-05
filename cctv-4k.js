@@ -10,7 +10,7 @@ WidgetMetadata = {
   title: "央视高清 4K",
   description: "央视 CCTV-1~17 高清、CCTV-4K/8K 及各大卫视 4K 超高清直播（多线路自动聚合）",
   author: "zsx",
-  version: "1.0.5",
+  version: "1.0.6",
   requiredVersion: "0.0.1",
   site: "https://tv.cctv.com",
   detailCacheDuration: 30,
@@ -94,6 +94,7 @@ WidgetMetadata = {
 };
 
 var SOURCES_IPV4 = [
+  "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/cn.m3u",
   "https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_cctv.m3u8",
   "https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_province.m3u8",
   "https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u",
@@ -116,7 +117,7 @@ var _playlistCache = { ts: 0, key: "", channels: [] };
 
 function normalizeChannelName(raw) {
   var s = String(raw || "").trim();
-  s = s.replace(/\s+/g, " ");
+  s = s.replace(/\s*[\(\[（【][^\)\]）】]*[\)\]）】]\s*/g, " ").replace(/\s+/g, " ").trim();
   // 统一常见 CCTV 命名，便于聚合同频道多条线路
   var m = s.match(/^CCTV[-\s]?(\d+\+?)(.*)$/i);
   if (m) {
@@ -248,12 +249,15 @@ async function fetchAllChannels(params) {
 }
 
 function sortStreamUrls(urls) {
+  var deadIpRe = /\/\/(69\.30\.245\.50|198\.204\.240\.250|74\.91\.26\.218|198\.204\.228\.26|173\.208\.234\.146|192\.151\.150\.154|204\.12\.221\.218|113\.90\.154\.189|221\.7\.175\.154|110\.72\.84\.44|175\.8\.28\.207|112\.27\.235\.94|38\.75\.136\.137|63\.141\.230\.178)[:\/]/;
   return urls.slice().sort(function (a, b) {
     function score(u) {
       var s = 0;
-      if (/^https:\/\//i.test(u)) s += 25;
-      if (u.indexOf("[2409:") !== -1 || u.indexOf("[2408:") !== -1 || u.indexOf("[240e:") !== -1) s += 20;
-      if (/\.m3u8(\?|$)/i.test(u)) s += 15;
+      var isV6 = u.indexOf("[") !== -1;
+      if (deadIpRe.test(u)) s -= 50;
+      if (!isV6 && /^https:\/\//i.test(u)) s += 40;
+      if (!isV6 && /\.m3u8(\?|$)/i.test(u)) s += 20;
+      if (isV6) s += 10;
       if (/\.php(\?|$)/i.test(u)) s -= 10;
       return s;
     }
