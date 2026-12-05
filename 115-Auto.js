@@ -3,7 +3,7 @@ WidgetMetadata = {
   title: "115-Auto",
   description: "在电影/剧集详情页自动匹配 115 网盘文件，支持 proapi 真 4K 原画直链与全网盘搜自动转存",
   author: "EL|Eric",
-  version: "2.0.5",
+  version: "2.0.6",
   requiredVersion: "0.0.1",
   site: "https://115.com",
   detailCacheDuration: 60,
@@ -2227,6 +2227,7 @@ async function loadResource(params) {
       var file = files[fi];
       if (!isVideoFile(file.filename)) continue;
       if (episodeNum > 0 && !matchesRequestedEpisode(file.filename, seasonNum, episodeNum)) continue;
+      if (!(episodeNum > 0) && /s\d+e\d+|第\s*\d+\s*[集期话話]/i.test(String(file.filename || ""))) continue;
       var lkey = String(file.filename || "") + "|" + String(file.size || 0);
       if (seenLocalKey[lkey]) continue;
       seenLocalKey[lkey] = true;
@@ -2239,6 +2240,8 @@ async function loadResource(params) {
         if (cleaned.length >= 2) showInfo = { type: "movie", title: cleaned };
         else return null;
       }
+      var titleCheckText = String(file.filename || "") + " " + String(showInfo.title || "");
+      if (!matchesAnyTitle(titleCheckText, searchKeywords)) return null;
       var sc = scoreFile(file, showInfo, targetSeason, targetEpisode);
       return sc >= 0 ? { file: file, showInfo: showInfo, score: sc } : null;
     }))).filter(function (x) { return !!x; });
@@ -2288,7 +2291,9 @@ async function loadResource(params) {
     var cleanCid = await getOrCreateTempCid(cookie, params.cleanCid, timeoutMs);
     if ((aggregateOn || out.length < tier.maxReturn) && out.length < maxTotal && needNet && cleanCid && cleanCid !== "0") {
       var shareItems = netPanSou.concat(netTg).filter(function (si) {
-        return scoreShareNote(si && si.note, seasonNum, episodeNum) >= 0;
+        if (!si || !si.url) return false;
+        if (si.note && !matchesAnyTitle(si.note, searchKeywords)) return false;
+        return scoreShareNote(si.note, seasonNum, episodeNum) >= 0;
       });
       shareItems.sort(function (a, b) {
         return scoreShareNote(b.note, seasonNum, episodeNum) - scoreShareNote(a.note, seasonNum, episodeNum);
