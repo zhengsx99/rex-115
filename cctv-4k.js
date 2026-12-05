@@ -4,7 +4,7 @@ WidgetMetadata = {
   description: "央视 CCTV-1~17、CCTV-4K、热门卫视与 4K/8K 超高清直播（对照 APTV 架构重写：支持逐台 UA/Referer 与 IPv4+IPv6 多线切换）",
   author: "zsx",
   site: "https://tv.cctv.com",
-  version: "2.0.0",
+  version: "2.0.1",
   requiredVersion: "0.0.1",
   detailCacheDuration: 0,
 
@@ -93,17 +93,11 @@ WidgetMetadata = {
 
 var SOURCES_IPV4 = [
   "https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u",
-  "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/cn.m3u",
-  "https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_cctv.m3u8",
-  "https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_province.m3u8",
-  "https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u",
-  "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u"
+  "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/cn.m3u"
 ];
 
 var SOURCES_IPV6 = [
-  "https://live.fanmingming.cn/tv/m3u/ipv6.m3u",
-  "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv6/result.m3u",
-  "https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv6.m3u"
+  "https://live.fanmingming.cn/tv/m3u/ipv6.m3u"
 ];
 
 var DEFAULT_UA = "AptvPlayer-UA";
@@ -318,7 +312,7 @@ function cctvSortScore(name) {
 function buildChannelCards(channels, playerEngine) {
   var engine = playerEngine === "system" ? "system" : "app";
   return channels.map(function (ch) {
-    var sorted = sortStreams(ch.streams).slice(0, 20);
+    var sorted = sortStreams(ch.streams).slice(0, 4);
     var first = sorted[0];
     var headers = buildStreamHeaders(first);
     var payload = JSON.stringify({
