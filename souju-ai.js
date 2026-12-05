@@ -4,7 +4,7 @@ WidgetMetadata = {
   description: "搜剧AI (baipiaozhe2.com) 在线点播模块：支持首页推荐、电影/剧集/动漫/综艺分类、搜剧与多线路 1080P 秒播",
   author: "zsx",
   site: "https://baipiaozhe2.com",
-  version: "1.1.0",
+  version: "1.2.0",
   requiredVersion: "0.0.1",
   detailCacheDuration: 60,
 
@@ -25,6 +25,32 @@ WidgetMetadata = {
       enumOptions: [
         { title: "内置播放器（推荐）", value: "app" },
         { title: "系统播放器", value: "system" }
+      ]
+    },
+    {
+      name: "searchTier",
+      title: "搜索档位",
+      description: "极速最多 2 条、均衡 4 条、优选 6 条、全面 10 条",
+      type: "enumeration",
+      value: "balanced",
+      enumOptions: [
+        { title: "均衡（默认 · 4条）", value: "balanced" },
+        { title: "极速（2条）", value: "fast" },
+        { title: "优选（6条）", value: "quality" },
+        { title: "全面（10条）", value: "full" }
+      ]
+    },
+    {
+      name: "qualityPref",
+      title: "画质分类开关",
+      description: "开启后按 4K / 1080P 归类并优先排序；关闭则按站点默认顺序返回",
+      type: "enumeration",
+      value: "4K",
+      enumOptions: [
+        { title: "4K 优先（推荐）", value: "4K" },
+        { title: "1080P 优先", value: "1080P" },
+        { title: "仅看 4K（无 4K 时兜底）", value: "only4k" },
+        { title: "关闭（默认排序）", value: "auto" }
       ]
     }
   ],
@@ -477,12 +503,35 @@ async function resolveEpisodeTokenBySearch(origin, params) {
   return (eps[0] && (eps[0].token || eps[0].id)) || "";
 }
 
+function detectLineQuality(label) {
+  var s = String(label || "").toLowerCase();
+  if (/4k|2160|uhd|hdr|杜比|dv/.test(s)) return "4K";
+  if (/1080|fhd|蓝光|超清/.test(s)) return "1080P";
+  if (/720|hd|高清/.test(s)) return "720P";
+  return "";
+}
+
+function scoreLineOption(opt, pref) {
+  var q = detectLineQuality((opt.label || "") + " " + (opt.url_kind || ""));
+  if (pref === "4K" || pref === "only4k") {
+    return q === "4K" ? 30 : (q === "1080P" ? 20 : (q === "720P" ? 10 : 5));
+  }
+  if (pref === "1080P") {
+    return q === "1080P" ? 30 : (q === "4K" ? 20 : (q === "720P" ? 10 : 5));
+  }
+  return 0;
+}
+
 async function loadResource(params) {
   params = params || {};
   var raw = String(params.link || params.id || params.externalUrl || "");
   var parsed = parseSoujuLink(raw);
   var origin = (parsed && parsed.origin) ? parsed.origin : getOrigin(params);
   var engine = params.playerEngine === "system" ? "system" : "app";
+  var tier = params.searchTier || "balanced";
+  var limitMap = { fast: 2, balanced: 4, quality: 6, full: 10 };
+  var maxLines = limitMap[tier] || 4;
+  var qualityPref = params.qualityPref || "4K";
 
   var tok = "";
   if (parsed && parsed.kind === "ep") {
@@ -494,30 +543,44 @@ async function loadResource(params) {
 
   await ensureSession(origin);
   var pb = await apiReq(origin, "GET", "/v1/playback/resolve/" + encodeURIComponent(tok) + "?view=compact");
-  var options = Array.isArray(pb.line_options) ? pb.line_options : [];
+  var options = Array.isArray(pb.line_options) ? pb.line_options.slice() : [];
   if (!options.length) return [];
 
+  if (qualityPref === "only4k") {
+    var only4k = options.filter(function (o) { return detectLineQuality(o.label) === "4K"; });
+    if (only4k.length) options = only4k;
+  }
+  if (qualityPref !== "auto") {
+    options.sort(function (a, b) {
+      return scoreLineOption(b, qualityPref) - scoreLineOption(a, qualityPref);
+    });
+  }
+
   var epTitle = (pb.current_episode && pb.current_episode.display_name) || "";
-  var results = await Promise.all(options.slice(0, 8).map(async function (opt) {
+  var results = await Promise.all(options.slice(0, maxLines).map(async function (opt) {
     try {
+      var finalUrl = "";
+      var finalLabel = opt.label || "在线线路";
+      var urlKind = opt.url_kind || "直链";
       var url = String(opt.url || "");
       if (url.indexOf("http://") === 0 || url.indexOf("https://") === 0) {
-        return {
-          name: (opt.label || "在线线路") + (epTitle ? (" · " + epTitle) : ""),
-          description: "搜剧AI · " + (opt.url_kind || "直链"),
-          url: url,
-          playerType: engine
-        };
+        finalUrl = url;
+      } else {
+        var ticket = url.indexOf("resolve://") === 0 ? url.slice("resolve://".length) : url;
+        if (!ticket) return null;
+        var res = await apiReq(origin, "POST", "/v1/playback/resolve-line?view=compact", { ticket: ticket });
+        var line = res && res.line;
+        if (!line || !line.url) return null;
+        finalUrl = line.url;
+        finalLabel = line.label || finalLabel;
+        urlKind = line.url_kind || urlKind;
       }
-      var ticket = url.indexOf("resolve://") === 0 ? url.slice("resolve://".length) : url;
-      if (!ticket) return null;
-      var res = await apiReq(origin, "POST", "/v1/playback/resolve-line?view=compact", { ticket: ticket });
-      var line = res && res.line;
-      if (!line || !line.url) return null;
+      var qTag = qualityPref !== "auto" ? detectLineQuality(finalLabel) : "";
+      var prefix = qTag ? ("[" + (qTag === "4K" ? "官方 4K" : qTag) + "] ") : "";
       return {
-        name: (line.label || opt.label || "在线线路") + (epTitle ? (" · " + epTitle) : ""),
-        description: "搜剧AI · " + (line.url_kind || "直链"),
-        url: line.url,
+        name: prefix + finalLabel + (epTitle ? (" · " + epTitle) : ""),
+        description: "搜剧AI · " + urlKind,
+        url: finalUrl,
         playerType: engine
       };
     } catch (e) {
