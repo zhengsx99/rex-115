@@ -3,7 +3,7 @@ WidgetMetadata = {
   title: "115-磁力",
   description: "在电影/剧集详情页自动匹配 115 网盘文件，支持 proapi 真 4K 原画直链与全网盘搜自动转存",
   author: "EL|Eric",
-  version: "2.0.9",
+  version: "2.1.0",
   requiredVersion: "0.0.1",
   site: "https://115.com",
   detailCacheDuration: 60,
@@ -1983,6 +1983,7 @@ async function saveAndResolve115Share(cookie, shareItem, targetCid, qualityPref,
       videos.push({
         fid: v.fid,
         name: v.name,
+        folderName: v.folderName || "",
         size: v.size,
         score: scoreCandidate(v.name, qualityPref, dvPolicy, season, episode)
       });
@@ -2018,12 +2019,20 @@ async function saveAndResolve115Share(cookie, shareItem, targetCid, qualityPref,
     var pb = await getBestPlayback(cookie, savedPc, playMode, timeoutMs);
     if (!pb || !pb.url) return { _failReason: "no_pb:" + savedPc };
 
+    var displayName = picked.name;
+    var ctxTag = String((picked.folderName || "") + " " + (shareItem && shareItem.note || ""));
+    if (!/(?:2160p|4k|uhd|1080p|720p)/i.test(displayName)) {
+      if (/(?:2160p|4k|uhd)/i.test(ctxTag)) displayName = displayName.replace(/(\.[^.]+)$/, ".2160p$1");
+      else if (/1080p/i.test(ctxTag)) displayName = displayName.replace(/(\.[^.]+)$/, ".1080p$1");
+    }
+
     return {
-      name: picked.name,
-      description: "115 · 全网转存 · " + pb.label + formatMediaMetaSuffix(picked.name, picked.size, runtimeSec),
+      name: displayName,
+      description: "115 · 全网转存 · " + pb.label + formatMediaMetaSuffix(displayName, picked.size, runtimeSec),
       url: pb.url,
       playerType: playerEngine,
-      customHeaders: Object.assign({}, BASE_HEADERS, { Cookie: cookie })
+      customHeaders: Object.assign({}, BASE_HEADERS, { Cookie: cookie }),
+      _size: picked.size || 0
     };
   } catch (e) {
     return { _failReason: "err:" + (e && e.message ? e.message : String(e)) };
@@ -2322,12 +2331,20 @@ async function loadResource(params) {
       var shareResolved = await Promise.all(batch.map(function (si) {
         return saveAndResolve115Share(cookie, si, cleanCid, qualityPref, dvPolicy, seasonNum, episodeNum, playMode, playerEngine, shareTimeoutMs, searchKeywords, runtimeSec);
       }));
-      for (var sk = 0; sk < shareResolved.length; sk++) {
-        var sr = shareResolved[sk];
-        if (sr && sr.url) {
-          pushUniqueOut(sr);
-          if (out.length >= maxTotal) break;
-        }
+      var validResolved = shareResolved.filter(function (sr) { return sr && sr.url; });
+      validResolved.sort(function (a, b) {
+        var sa = a._size || 0;
+        var sb = b._size || 0;
+        var aTiny4k = /(?:2160p|4k)/i.test(a.name) && sa > 0 && sa < 900 * 1024 * 1024;
+        var bTiny4k = /(?:2160p|4k)/i.test(b.name) && sb > 0 && sb < 900 * 1024 * 1024;
+        if (aTiny4k !== bTiny4k) return aTiny4k ? 1 : -1;
+        return sb - sa;
+      });
+      for (var sk = 0; sk < validResolved.length; sk++) {
+        var sr = validResolved[sk];
+        delete sr._size;
+        pushUniqueOut(sr);
+        if (out.length >= maxTotal) break;
       }
     }
 
