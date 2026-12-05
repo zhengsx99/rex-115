@@ -10,22 +10,22 @@ WidgetMetadata = {
   title: "央视高清 4K",
   description: "央视 CCTV-1~17 高清、CCTV-4K/8K 及各大卫视 4K 超高清直播（多线路自动聚合）",
   author: "zsx",
-  version: "1.0.3",
+  version: "1.0.4",
   requiredVersion: "0.0.1",
   site: "https://tv.cctv.com",
-  detailCacheDuration: 300,
+  detailCacheDuration: 30,
 
   globalParams: [
     {
       name: "netMode",
       title: "网络源模式",
-      description: "国内家庭宽带或 5G 建议选「IPv4 + IPv6 聚合」，CCTV-4K 和高清台最稳",
+      description: "默认纯 IPv6 源（国内 5G/家宽移动联通直连最稳）；无 IPv6 环境可切回 IPv4",
       type: "enumeration",
-      value: "both",
+      value: "ipv6",
       enumOptions: [
-        { title: "IPv4 + IPv6 聚合（国内宽带/5G 推荐）", value: "both" },
-        { title: "仅 IPv4 源", value: "ipv4" },
-        { title: "仅 IPv6 源", value: "ipv6" }
+        { title: "仅 IPv6 源（默认·5G/宽带推荐）", value: "ipv6" },
+        { title: "IPv4 + IPv6 聚合", value: "both" },
+        { title: "仅 IPv4 源", value: "ipv4" }
       ]
     },
     {
@@ -69,7 +69,7 @@ WidgetMetadata = {
       description: "CCTV-4K / 8K 及各大卫视 4K 超高清直播",
       functionName: "load4kChannels",
       type: "video",
-      cacheDuration: 600,
+      cacheDuration: 60,
       params: []
     },
     {
@@ -78,7 +78,7 @@ WidgetMetadata = {
       description: "CCTV-1 ~ CCTV-17、CGTN 等央视全套高清直播",
       functionName: "loadCctvChannels",
       type: "video",
-      cacheDuration: 600,
+      cacheDuration: 60,
       params: []
     },
     {
@@ -87,7 +87,7 @@ WidgetMetadata = {
       description: "北京、东方、湖南、浙江、江苏、广东等省级卫视",
       functionName: "loadSatelliteChannels",
       type: "video",
-      cacheDuration: 600,
+      cacheDuration: 60,
       params: []
     }
   ]
@@ -101,10 +101,10 @@ var SOURCES_IPV4 = [
 ];
 
 var SOURCES_IPV6 = [
-  "https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv6.m3u",
   "https://live.fanmingming.cn/tv/m3u/ipv6.m3u",
-  "https://live.zbds.org/tv/iptv6.m3u",
-  "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv6/result.m3u"
+  "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv6/result.m3u",
+  "https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv6.m3u",
+  "https://m3u.ibert.me/fmml_ipv6.m3u"
 ];
 
 var _playlistCache = { ts: 0, key: "", channels: [] };
@@ -191,7 +191,7 @@ function parseM3uText(text) {
 
 async function fetchAllChannels(params) {
   params = params || {};
-  var netMode = params.netMode || "ipv4";
+  var netMode = params.netMode || "ipv6";
   var customM3u = String(params.customM3u || "").trim();
   var cacheKey = netMode + "|" + customM3u;
   if (_playlistCache.key === cacheKey && (Date.now() - _playlistCache.ts) < 5 * 60 * 1000 && _playlistCache.channels.length > 0) {
@@ -218,6 +218,7 @@ async function fetchAllChannels(params) {
     var parsed = parseM3uText(texts[t]);
     for (var i = 0; i < parsed.length; i++) {
       var ch = parsed[i];
+      if (netMode === "ipv6" && ch.url.indexOf("[") === -1) continue;
       var gkey = channelGroupKey(ch.name);
       if (!gkey) continue;
       if (!map[gkey]) {
