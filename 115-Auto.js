@@ -3,7 +3,7 @@ WidgetMetadata = {
   title: "115-Auto",
   description: "在电影/剧集详情页自动匹配 115 网盘文件，支持 proapi 真 4K 原画直链与全网盘搜自动转存",
   author: "EL|Eric",
-  version: "2.0.2",
+  version: "2.0.3",
   requiredVersion: "0.0.1",
   site: "https://115.com",
   detailCacheDuration: 60,
@@ -1870,7 +1870,7 @@ function parse115ShareUrl(rawUrl, fallbackPwd) {
   };
 }
 
-async function collectShareVideos(cookie, shareCode, receiveCode, cid, depth, timeoutMs, episode) {
+async function collectShareVideos(cookie, shareCode, receiveCode, cid, depth, timeoutMs, episode, parentName) {
   var snapCacheKey = shareCode + "|" + (episode > 0 && episode <= 50 ? "asc" : "def");
   if (depth === 0) {
     var cachedSnap = getMemCache(SNAP_CACHE, snapCacheKey);
@@ -1896,13 +1896,13 @@ async function collectShareVideos(cookie, shareCode, receiveCode, cid, depth, ti
       var it = items[i];
       var name = String(it.n || "");
       if (VIDEO_EXT_RE.test(name) && it.fid) {
-        videos.push({ fid: String(it.fid), name: name, size: Number(it.s || 0) });
+        videos.push({ fid: String(it.fid), name: name, size: Number(it.s || 0), folderName: parentName || "" });
         if (episode > 0 && matchesRequestedEpisode(name, 0, episode)) hasMatchedEp = true;
       } else if (!it.fid && it.cid) {
-        folders.push(String(it.cid));
+        folders.push({ cid: String(it.cid), name: name });
       }
     }
-  }
+  };
   ingestList(list);
   if (totalCount > 200 && list.length >= 200 && !(episode > 0 && hasMatchedEp)) {
     var pageOffsets = [];
@@ -1916,8 +1916,9 @@ async function collectShareVideos(cookie, shareCode, receiveCode, cid, depth, ti
     }
   }
   if (folders.length > 0 && depth < 2 && !(episode > 0 && hasMatchedEp)) {
-    var subLists = await Promise.all(folders.slice(0, 6).map(function (fcid) {
-      return collectShareVideos(cookie, shareCode, receiveCode, fcid, depth + 1, timeoutMs, episode).catch(function () { return { videos: [], userId: "" }; });
+    var subLists = await Promise.all(folders.slice(0, 6).map(function (fobj) {
+      var nextParent = ((parentName || "") + " " + (fobj.name || "")).trim();
+      return collectShareVideos(cookie, shareCode, receiveCode, fobj.cid, depth + 1, timeoutMs, episode, nextParent).catch(function () { return { videos: [], userId: "" }; });
     }));
     for (var s = 0; s < subLists.length; s++) {
       videos = videos.concat(subLists[s].videos || []);
@@ -1951,12 +1952,12 @@ function scoreShareNote(note, season, episode) {
   return s;
 }
 
-async function saveAndResolve115Share(cookie, shareItem, targetCid, qualityPref, dvPolicy, season, episode, playMode, playerEngine, timeoutMs) {
+async function saveAndResolve115Share(cookie, shareItem, targetCid, qualityPref, dvPolicy, season, episode, playMode, playerEngine, timeoutMs, targetTitles) {
   try {
     var parsed = parse115ShareUrl(shareItem.url, shareItem.password);
     if (!parsed || !targetCid || targetCid === "0") return { _failReason: "bad_url" };
 
-    var collected = await collectShareVideos(cookie, parsed.shareCode, parsed.receiveCode, "", 0, timeoutMs, episode);
+    var collected = await collectShareVideos(cookie, parsed.shareCode, parsed.receiveCode, "", 0, timeoutMs, episode, "");
     var rawVideos = collected.videos || [];
     var shareUserId = collected.userId || "";
     if (rawVideos.length === 0) return { _failReason: "snap_0" };
@@ -1964,6 +1965,8 @@ async function saveAndResolve115Share(cookie, shareItem, targetCid, qualityPref,
     var videos = [];
     for (var i = 0; i < rawVideos.length; i++) {
       var v = rawVideos[i];
+      if (targetTitles && targetTitles.length > 0 && !matchesAnyTitle(v.name + " " + (v.folderName || ""), targetTitles)) continue;
+      if (!(episode > 0) && /s\d+e\d+|第\s*\d+\s*[集期话話]/i.test(v.name)) continue;
       videos.push({
         fid: v.fid,
         name: v.name,
@@ -1971,6 +1974,7 @@ async function saveAndResolve115Share(cookie, shareItem, targetCid, qualityPref,
         score: scoreCandidate(v.name, qualityPref, dvPolicy, season, episode)
       });
     }
+    if (videos.length === 0) return { _failReason: "title_mismatch" };
     videos.sort(function (a, b) { return b.score - a.score; });
     var picked = videos[0];
     if (episode > 0 && !matchesRequestedEpisode(picked.name, season, episode)) return { _failReason: "ep_mismatch:" + picked.name.slice(0, 25) };
@@ -2271,7 +2275,7 @@ async function loadResource(params) {
       for (var batchStart = 0; batchStart < maxTry && out.length < tier.maxReturn; batchStart += 8) {
         var batch = shareItems.slice(batchStart, Math.min(batchStart + 8, maxTry));
         var shareResolved = await Promise.all(batch.map(function (si) {
-          return saveAndResolve115Share(cookie, si, cleanCid, qualityPref, dvPolicy, seasonNum, episodeNum, playMode, playerEngine, timeoutMs);
+          return saveAndResolve115Share(cookie, si, cleanCid, qualityPref, dvPolicy, seasonNum, episodeNum, playMode, playerEngine, timeoutMs, searchKeywords);
         }));
         for (var sk = 0; sk < shareResolved.length; sk++) {
           var sr = shareResolved[sk];
