@@ -10,7 +10,7 @@ WidgetMetadata = {
   title: "央视高清 4K",
   description: "央视 CCTV-1~17 高清、CCTV-4K/8K 及各大卫视 4K 超高清直播（多线路自动聚合）",
   author: "zsx",
-  version: "1.0.2",
+  version: "1.0.3",
   requiredVersion: "0.0.1",
   site: "https://tv.cctv.com",
   detailCacheDuration: 300,
@@ -21,10 +21,10 @@ WidgetMetadata = {
       title: "网络源模式",
       description: "国内家庭宽带或 5G 建议选「IPv4 + IPv6 聚合」，CCTV-4K 和高清台最稳",
       type: "enumeration",
-      value: "ipv4",
+      value: "both",
       enumOptions: [
-        { title: "IPv4 通用（默认·兼容性最好）", value: "ipv4" },
         { title: "IPv4 + IPv6 聚合（国内宽带/5G 推荐）", value: "both" },
+        { title: "仅 IPv4 源", value: "ipv4" },
         { title: "仅 IPv6 源", value: "ipv6" }
       ]
     },
@@ -170,7 +170,8 @@ function parseM3uText(text) {
         group: grpM ? grpM[1] : ""
       };
     } else if (line.charAt(0) !== "#" && /^https?:\/\//i.test(line)) {
-      if (curMeta && curMeta.rawName) {
+      var isDeadHost = /zby\.130519\.xyz|\.edu\.cn\//i.test(line);
+      if (curMeta && curMeta.rawName && !isDeadHost) {
         out.push({
           name: normalizeChannelName(curMeta.rawName),
           rawName: curMeta.rawName,
@@ -244,6 +245,7 @@ function sortStreamUrls(urls) {
   return urls.slice().sort(function (a, b) {
     function score(u) {
       var s = 0;
+      if (u.indexOf("[2409:") !== -1 || u.indexOf("[2408:") !== -1) s += 30;
       if (/^https:\/\//i.test(u)) s += 20;
       if (/\.m3u8(\?|$)/i.test(u)) s += 15;
       if (/\.php(\?|$)/i.test(u)) s -= 10;
