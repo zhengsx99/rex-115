@@ -4,7 +4,7 @@ WidgetMetadata = {
   description: "搜剧AI (baipiaozhe2.com) 在线点播模块：支持首页推荐、电影/剧集/动漫/综艺分类、搜剧与多线路 1080P 秒播",
   author: "zsx",
   site: "https://baipiaozhe2.com",
-  version: "1.2.0",
+  version: "1.2.1",
   requiredVersion: "0.0.1",
   detailCacheDuration: 60,
 
@@ -43,14 +43,14 @@ WidgetMetadata = {
     {
       name: "qualityPref",
       title: "画质分类开关",
-      description: "开启后按 4K / 1080P 归类并优先排序；关闭则按站点默认顺序返回",
+      description: "默认只留 4K 和 1080P（自动过滤 720P / 360P / 其他）；选「全部不过滤」才会显示全部",
       type: "enumeration",
       value: "4K",
       enumOptions: [
-        { title: "4K 优先（推荐）", value: "4K" },
-        { title: "1080P 优先", value: "1080P" },
-        { title: "仅看 4K（无 4K 时兜底）", value: "only4k" },
-        { title: "关闭（默认排序）", value: "auto" }
+        { title: "仅 4K + 1080P（4K 优先 · 推荐）", value: "4K" },
+        { title: "仅 1080P + 4K（1080P 优先）", value: "1080P" },
+        { title: "仅看 4K", value: "only4k" },
+        { title: "全部不过滤（含 720P / 360P / 其他）", value: "auto" }
       ]
     }
   ],
@@ -547,9 +547,14 @@ async function loadResource(params) {
   if (!options.length) return [];
 
   if (qualityPref === "only4k") {
-    var only4k = options.filter(function (o) { return detectLineQuality(o.label) === "4K"; });
-    if (only4k.length) options = only4k;
+    options = options.filter(function (o) { return detectLineQuality(o.label) === "4K"; });
+  } else if (qualityPref !== "auto") {
+    options = options.filter(function (o) {
+      var q = detectLineQuality(o.label);
+      return q === "4K" || q === "1080P";
+    });
   }
+  if (!options.length) return [];
   if (qualityPref !== "auto") {
     options.sort(function (a, b) {
       return scoreLineOption(b, qualityPref) - scoreLineOption(a, qualityPref);
