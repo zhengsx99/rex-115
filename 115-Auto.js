@@ -3,7 +3,7 @@ WidgetMetadata = {
   title: "115-磁力",
   description: "在电影/剧集详情页自动匹配 115 网盘文件，支持 proapi 真 4K 原画直链与全网盘搜自动转存",
   author: "EL|Eric",
-  version: "2.0.8",
+  version: "2.0.9",
   requiredVersion: "0.0.1",
   site: "https://115.com",
   detailCacheDuration: 60,
@@ -1964,7 +1964,7 @@ function scoreShareNote(note, season, episode) {
   return s;
 }
 
-async function saveAndResolve115Share(cookie, shareItem, targetCid, qualityPref, dvPolicy, season, episode, playMode, playerEngine, timeoutMs, targetTitles) {
+async function saveAndResolve115Share(cookie, shareItem, targetCid, qualityPref, dvPolicy, season, episode, playMode, playerEngine, timeoutMs, targetTitles, runtimeSec) {
   try {
     var parsed = parse115ShareUrl(shareItem.url, shareItem.password);
     if (!parsed || !targetCid || targetCid === "0") return { _failReason: "bad_url" };
@@ -2020,7 +2020,7 @@ async function saveAndResolve115Share(cookie, shareItem, targetCid, qualityPref,
 
     return {
       name: picked.name,
-      description: "115 · 全网转存 · " + pb.label + " · " + formatSize(picked.size),
+      description: "115 · 全网转存 · " + pb.label + formatMediaMetaSuffix(picked.name, picked.size, runtimeSec),
       url: pb.url,
       playerType: playerEngine,
       customHeaders: Object.assign({}, BASE_HEADERS, { Cookie: cookie })
@@ -2030,13 +2030,23 @@ async function saveAndResolve115Share(cookie, shareItem, targetCid, qualityPref,
   }
 }
 
+function formatMediaMetaSuffix(filename, sizeBytes, runtimeSec) {
+  var parts = [];
+  if (sizeBytes > 0) parts.push(formatSize(sizeBytes));
+  if (sizeBytes > 0 && runtimeSec > 0) {
+    var mbps = (sizeBytes * 8) / (runtimeSec * 1000000);
+    if (mbps > 0 && mbps < 500) parts.push("~" + mbps.toFixed(2) + "Mbps");
+  }
+  var fpsMatch = String(filename || "").match(/(?:^|[^0-9])(24|25|30|48|50|60|120)\s*(?:fps|帧|hz)(?![0-9a-z])/i);
+  if (fpsMatch) parts.push(fpsMatch[1] + " fps");
+  return parts.length > 0 ? (" · " + parts.join(" · ")) : "";
+}
 
-
-async function buildStreamSources(cookie, file, playMode, playerEngine, timeoutMs) {
+async function buildStreamSources(cookie, file, playMode, playerEngine, timeoutMs, runtimeSec) {
   if (!file || !file.pickcode) return [];
   var out = [];
   var filename = file.filename || "115-video";
-  var sizeStr = file.size ? formatSize(file.size) : "";
+  var metaSuffix = formatMediaMetaSuffix(filename, file.size, runtimeSec);
   var headers = Object.assign({}, BASE_HEADERS, { Cookie: cookie });
 
   if (playMode !== "hls") {
@@ -2045,7 +2055,7 @@ async function buildStreamSources(cookie, file, playMode, playerEngine, timeoutM
       if (proUrl) {
         out.push({
           name: filename,
-          description: "115 · proapi 原画直链" + (sizeStr ? " · " + sizeStr : ""),
+          description: "115 · proapi 原画直链" + metaSuffix,
           url: proUrl,
           playerType: playerEngine || "app",
           customHeaders: headers
@@ -2061,7 +2071,7 @@ async function buildStreamSources(cookie, file, playMode, playerEngine, timeoutM
       var masterUrl = "https://115.com/api/video/m3u8/" + encodeURIComponent(file.pickcode) + ".m3u8";
       out.push({
         name: filename,
-        description: "115 · HLS主列表(含音轨)" + (sizeStr ? " · " + sizeStr : ""),
+        description: "115 · HLS主列表(含音轨)" + metaSuffix,
         url: masterUrl,
         playerType: playerEngine || "app",
         customHeaders: headers
@@ -2119,6 +2129,8 @@ async function loadResource(params) {
     var dvPolicy = params.dvPolicy || "deprioritize";
     var playMode = params.playMode || "raw";
     var playerEngine = params.playerEngine === "system" ? "system" : "app";
+    var runtimeSec = Number(params.runtime || 0);
+    if (runtimeSec > 0 && runtimeSec < 300) runtimeSec *= 60;
 
     var searchKeyword = "";
     var contextForMatch = {};
@@ -2268,7 +2280,7 @@ async function loadResource(params) {
 
     var localTop = scored.slice(0, tier.maxReturn);
     var localBuilt = await Promise.all(localTop.map(function (item) {
-      return buildStreamSources(cookie, item.file, playMode, playerEngine, timeoutMs);
+      return buildStreamSources(cookie, item.file, playMode, playerEngine, timeoutMs, runtimeSec);
     }));
     for (var lb = 0; lb < localBuilt.length; lb++) {
       var arr = localBuilt[lb] || [];
@@ -2308,7 +2320,7 @@ async function loadResource(params) {
       var maxTry = Math.min(15, shareItems.length);
       var batch = shareItems.slice(0, maxTry);
       var shareResolved = await Promise.all(batch.map(function (si) {
-        return saveAndResolve115Share(cookie, si, cleanCid, qualityPref, dvPolicy, seasonNum, episodeNum, playMode, playerEngine, shareTimeoutMs, searchKeywords);
+        return saveAndResolve115Share(cookie, si, cleanCid, qualityPref, dvPolicy, seasonNum, episodeNum, playMode, playerEngine, shareTimeoutMs, searchKeywords, runtimeSec);
       }));
       for (var sk = 0; sk < shareResolved.length; sk++) {
         var sr = shareResolved[sk];
