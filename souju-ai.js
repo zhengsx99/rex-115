@@ -4,7 +4,7 @@ WidgetMetadata = {
   description: "搜剧AI (baipiaozhe2.com) 在线点播模块：支持首页推荐、电影/剧集/动漫/综艺分类、搜剧与多线路 1080P 秒播",
   author: "zsx",
   site: "https://baipiaozhe2.com",
-  version: "1.0.0",
+  version: "1.1.0",
   requiredVersion: "0.0.1",
   detailCacheDuration: 60,
 
@@ -406,15 +406,91 @@ async function loadDetail(link) {
   };
 }
 
+async function resolveTitleFromParams(params) {
+  var direct = String(params.seriesName || params.movieName || params.title || params.name || "").trim();
+  if (direct) return direct;
+  try {
+    if (typeof Widget !== "undefined" && Widget.tmdb && typeof Widget.tmdb.get === "function") {
+      var rawId = String(params.tmdbId || params.id || "").trim();
+      var m = rawId.match(/(?:^|\D)(\d{3,})$/);
+      var tid = m ? m[1] : "";
+      if (tid) {
+        var epType = (params.type === "movie" || rawId.indexOf("movie") === 0) ? "movie" : "tv";
+        var res = await Widget.tmdb.get(epType + "/" + tid, { params: { language: "zh-CN" } });
+        var data = res && res.data ? res.data : res;
+        if (data) return String(data.name || data.title || data.original_name || data.original_title || "").trim();
+      }
+    }
+  } catch (e) {}
+  return "";
+}
+
+function normMatchTitle(s) {
+  return String(s || "").toLowerCase().replace(/[\s·:：\-—_.,!！?？'"“”‘’()（）\[\]【】《》]/g, "");
+}
+
+async function resolveEpisodeTokenBySearch(origin, params) {
+  var title = await resolveTitleFromParams(params);
+  if (!title) return "";
+  var data = await apiReq(origin, "GET", "/v1/browse/catalog?q=" + encodeURIComponent(title) + "&page=1&limit=10");
+  var cards = Array.isArray(data.cards) ? data.cards : [];
+  if (!cards.length) return "";
+
+  var wantNorm = normMatchTitle(title);
+  var wantSeason = Number(params.season) || 1;
+  var wantEp = Number(params.episode) || 1;
+
+  cards.sort(function (a, b) {
+    var ta = normMatchTitle(a.title);
+    var tb = normMatchTitle(b.title);
+    var ea = (ta === wantNorm) ? 2 : (ta.indexOf(wantNorm) !== -1 || wantNorm.indexOf(ta) !== -1 ? 1 : 0);
+    var eb = (tb === wantNorm) ? 2 : (tb.indexOf(wantNorm) !== -1 || wantNorm.indexOf(tb) !== -1 ? 1 : 0);
+    if (ea !== eb) return eb - ea;
+    return (b.playback_count || 0) - (a.playback_count || 0);
+  });
+
+  var picked = cards[0];
+  var vid = picked.selected_variant_id || picked.default_variant_id || picked.id;
+  if (wantSeason > 1 && Array.isArray(picked.seasons)) {
+    for (var s = 0; s < picked.seasons.length; s++) {
+      var st = String(picked.seasons[s].title || "");
+      if (st.indexOf("第" + wantSeason + "季") !== -1 || new RegExp("S0?" + wantSeason + "\\b", "i").test(st)) {
+        vid = picked.seasons[s].variant_id || vid;
+        break;
+      }
+    }
+  }
+  if (!vid) return "";
+
+  var offset = Math.max(0, wantEp - 1);
+  var epData = await apiReq(origin, "GET", "/v1/catalog/" + encodeURIComponent(vid) + "/episodes?limit=50&offset=" + Math.floor(offset / 50) * 50 + "&fallback=default");
+  var eps = Array.isArray(epData.episodes) ? epData.episodes : [];
+  if (!eps.length) {
+    epData = await apiReq(origin, "GET", "/v1/catalog/" + encodeURIComponent(vid) + "/episodes?limit=50&offset=0&fallback=default");
+    eps = Array.isArray(epData.episodes) ? epData.episodes : [];
+  }
+  if (!eps.length) return "";
+
+  for (var i = 0; i < eps.length; i++) {
+    if (Number(eps[i].number) === wantEp) return eps[i].token || eps[i].id || "";
+  }
+  return (eps[0] && (eps[0].token || eps[0].id)) || "";
+}
+
 async function loadResource(params) {
   params = params || {};
   var raw = String(params.link || params.id || params.externalUrl || "");
   var parsed = parseSoujuLink(raw);
-  if (!parsed || parsed.kind !== "ep") return [];
-
-  var origin = parsed.origin || getOrigin(params);
+  var origin = (parsed && parsed.origin) ? parsed.origin : getOrigin(params);
   var engine = params.playerEngine === "system" ? "system" : "app";
-  var tok = parsed.id;
+
+  var tok = "";
+  if (parsed && parsed.kind === "ep") {
+    tok = parsed.id;
+  } else {
+    tok = await resolveEpisodeTokenBySearch(origin, params);
+  }
+  if (!tok) return [];
 
   await ensureSession(origin);
   var pb = await apiReq(origin, "GET", "/v1/playback/resolve/" + encodeURIComponent(tok) + "?view=compact");
