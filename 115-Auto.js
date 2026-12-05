@@ -3,7 +3,7 @@ WidgetMetadata = {
   title: "115-Auto",
   description: "在电影/剧集详情页自动匹配 115 网盘文件，支持 proapi 真 4K 原画直链与全网盘搜自动转存",
   author: "EL|Eric",
-  version: "2.0.3",
+  version: "2.0.4",
   requiredVersion: "0.0.1",
   site: "https://115.com",
   detailCacheDuration: 60,
@@ -79,6 +79,17 @@ WidgetMetadata = {
         { title: "4K 优先", value: "4K" },
         { title: "1080P 优先", value: "1080P" },
         { title: "默认排序", value: "auto" }
+      ]
+    },
+    {
+      name: "aggregateSearch",
+      title: "资源搜索聚合",
+      description: "开启后无论自己 115 盘里有没有，都会聚合本盘 + 好搜库 + 252035 + TG 频道一起返回",
+      type: "enumeration",
+      value: "on",
+      enumOptions: [
+        { title: "开启（本盘 + 全网聚合返回）", value: "on" },
+        { title: "关闭（本盘够数即止）", value: "off" }
       ]
     },
     {
@@ -2234,7 +2245,19 @@ async function loadResource(params) {
     }
     scored.sort(function (a, b) { return b.score - a.score; });
 
+    var aggregateOn = params.aggregateSearch !== "off";
+    var maxTotal = aggregateOn ? Math.max(tier.maxReturn, 6) : tier.maxReturn;
     var out = [];
+    var seenOutKey = {};
+    function pushUniqueOut(item) {
+      if (!item || !item.url) return false;
+      var k = String(item.name || "") + "|" + String(item.description || "").replace("全网转存 · ", "");
+      if (seenOutKey[k]) return false;
+      seenOutKey[k] = true;
+      out.push(item);
+      return true;
+    }
+
     var localTop = scored.slice(0, tier.maxReturn);
     var localBuilt = await Promise.all(localTop.map(function (item) {
       return buildStreamSources(cookie, item.file, playMode, playerEngine, timeoutMs);
@@ -2242,10 +2265,10 @@ async function loadResource(params) {
     for (var lb = 0; lb < localBuilt.length; lb++) {
       var arr = localBuilt[lb] || [];
       for (var ai = 0; ai < arr.length; ai++) {
-        out.push(arr[ai]);
-        if (out.length >= tier.maxReturn) break;
+        pushUniqueOut(arr[ai]);
+        if (out.length >= maxTotal) break;
       }
-      if (out.length >= tier.maxReturn) break;
+      if (out.length >= maxTotal) break;
     }
 
     var seenShareUrl = {};
@@ -2264,7 +2287,7 @@ async function loadResource(params) {
     var netTg = (firstDone[2] && firstDone[2][0]) ? firstDone[2][0] : [];
 
     var cleanCid = await getOrCreateTempCid(cookie, params.cleanCid, timeoutMs);
-    if (out.length < tier.maxReturn && needNet && cleanCid && cleanCid !== "0") {
+    if ((aggregateOn || out.length < tier.maxReturn) && out.length < maxTotal && needNet && cleanCid && cleanCid !== "0") {
       var shareItems = netPanSou.concat(netTg).filter(function (si) {
         return scoreShareNote(si && si.note, seasonNum, episodeNum) >= 0;
       });
@@ -2272,7 +2295,7 @@ async function loadResource(params) {
         return scoreShareNote(b.note, seasonNum, episodeNum) - scoreShareNote(a.note, seasonNum, episodeNum);
       });
       var maxTry = Math.min(24, shareItems.length);
-      for (var batchStart = 0; batchStart < maxTry && out.length < tier.maxReturn; batchStart += 8) {
+      for (var batchStart = 0; batchStart < maxTry && out.length < maxTotal; batchStart += 8) {
         var batch = shareItems.slice(batchStart, Math.min(batchStart + 8, maxTry));
         var shareResolved = await Promise.all(batch.map(function (si) {
           return saveAndResolve115Share(cookie, si, cleanCid, qualityPref, dvPolicy, seasonNum, episodeNum, playMode, playerEngine, timeoutMs, searchKeywords);
@@ -2280,8 +2303,8 @@ async function loadResource(params) {
         for (var sk = 0; sk < shareResolved.length; sk++) {
           var sr = shareResolved[sk];
           if (sr && sr.url) {
-            out.push(sr);
-            if (out.length >= tier.maxReturn) break;
+            pushUniqueOut(sr);
+            if (out.length >= maxTotal) break;
           }
         }
       }
