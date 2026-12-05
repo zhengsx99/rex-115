@@ -10,7 +10,7 @@ WidgetMetadata = {
   title: "Baidu-Auto",
   description: "在电影/剧集详情页自动匹配百度网盘与全网百度分享，支持高清流与自动转存清理",
   author: "EL|Eric",
-  version: "1.0.0",
+  version: "1.0.1",
   requiredVersion: "0.0.1",
   site: "https://pan.baidu.com",
   detailCacheDuration: 60,
@@ -214,6 +214,7 @@ function matchesRequestedEpisode(name, season, episode) {
   var epOnly = new RegExp("(?:^|[^0-9a-z])e(?:p)?0*" + ep + "(?!\\d)|第\\s*0*" + ep + "\\s*[集期话話]", "i");
   if (exactSe && exactSe.test(lower)) return true;
   if (epOnly.test(lower)) return true;
+  if (/s0*\d+[._\- ]*e0*\d+|(?:^|[^0-9a-z])e(?:p)?0*\d+(?!\d)|第\s*0*\d+\s*[集期话話]/i.test(lower)) return false;
   var bareEp = new RegExp("(?:^|[\\s._\\-\\[\\(【])0*" + ep + "(?=\\.(?:mp4|mkv|ts|mov|avi|rmvb|flv)|[\\s._\\-\\]\\)】]|$)", "i");
   var cleaned = lower.replace(/\b(2160p|1080p|720p|480p|540p|4k|8k|h264|h265|x264|x265|10bit|8bit|aac|ac3|ddp\d*(?:\.\d+)?|dts|19\d\d|20\d\d)\b/g, " ");
   return bareEp.test(cleaned);
@@ -288,6 +289,10 @@ async function fetchTmdbTitles(params) {
           if (tr && tr.iso_639_1 === "zh" && tr.iso_3166_1 === "CN" && tr.data) {
             var zn = tr.data.title || tr.data.name || "";
             if (zn) out.push(zn);
+          }
+          if (tr && tr.iso_639_1 === "en" && tr.data) {
+            var en = tr.data.title || tr.data.name || "";
+            if (en) out.push(en);
           }
         }
         if (data && (data.original_title || data.original_name)) out.push(String(data.original_title || data.original_name).trim());
@@ -497,9 +502,10 @@ async function saveAndResolveBaiduShare(cookie, shareItem, tempPath, qualityPref
   try {
     var parsed = parseBaiduShareUrl(shareItem.url, shareItem.password);
     if (!parsed || !tempPath || tempPath === "/") return null;
+    var shareCookie = cookie;
     var shareUrl = "https://pan.baidu.com/s/" + parsed.rawSurl;
     var pageRes = await Widget.http.get(shareUrl, {
-      headers: { "User-Agent": BD_WEB_UA, "Cookie": cookie },
+      headers: { "User-Agent": BD_WEB_UA, "Cookie": shareCookie },
       timeout: timeoutMs
     }).catch(function () { return null; });
     var html = pageRes && pageRes.data ? String(pageRes.data) : "";
@@ -512,9 +518,30 @@ async function saveAndResolveBaiduShare(cookie, shareItem, tempPath, qualityPref
 
     if (parsed.pwd && (!uk || !shareid || html.indexOf("请输入提取码") !== -1)) {
       var vUrl = "https://pan.baidu.com/share/verify?surl=" + encodeURIComponent(parsed.surl) + "&t=" + Date.now();
-      await bdPostForm(vUrl, cookie, "pwd=" + encodeURIComponent(parsed.pwd) + "&vcode=&vcode_str=", shareUrl, timeoutMs);
+      var vRes = await Widget.http.post(vUrl, "pwd=" + encodeURIComponent(parsed.pwd) + "&vcode=&vcode_str=", {
+        headers: {
+          "User-Agent": BD_WEB_UA,
+          "Referer": shareUrl,
+          "Origin": "https://pan.baidu.com",
+          "Content-Type": "application/x-www-form-urlencoded",
+          "Cookie": shareCookie
+        },
+        timeout: timeoutMs
+      }).catch(function () { return null; });
+      var bdclnd = "";
+      if (vRes && vRes.headers) {
+        var sc = vRes.headers["set-cookie"] || vRes.headers["Set-Cookie"] || "";
+        var scStr = Array.isArray(sc) ? sc.join("; ") : String(sc);
+        var bdm = scStr.match(/BDCLND=([^;\s]+)/i);
+        if (bdm) bdclnd = bdm[1];
+      }
+      if (!bdclnd && vRes && vRes.data) {
+        var vd = typeof vRes.data === "string" ? (function () { try { return JSON.parse(vRes.data); } catch (e) { return null; } })() : vRes.data;
+        if (vd && vd.randsk) bdclnd = String(vd.randsk);
+      }
+      if (bdclnd) shareCookie = shareCookie + "; BDCLND=" + bdclnd;
       var page2 = await Widget.http.get(shareUrl, {
-        headers: { "User-Agent": BD_WEB_UA, "Cookie": cookie },
+        headers: { "User-Agent": BD_WEB_UA, "Cookie": shareCookie },
         timeout: timeoutMs
       }).catch(function () { return null; });
       html = page2 && page2.data ? String(page2.data) : "";
@@ -525,7 +552,7 @@ async function saveAndResolveBaiduShare(cookie, shareItem, tempPath, qualityPref
     }
     if (!uk || !shareid) return null;
 
-    var listRes = await bdGet("https://pan.baidu.com/share/list?uk=" + encodeURIComponent(uk) + "&shareid=" + encodeURIComponent(shareid) + "&root=1&page=1&num=100&order=name", cookie, timeoutMs);
+    var listRes = await bdGet("https://pan.baidu.com/share/list?uk=" + encodeURIComponent(uk) + "&shareid=" + encodeURIComponent(shareid) + "&root=1&page=1&num=100&order=name", shareCookie, timeoutMs);
     var list = (listRes && Array.isArray(listRes.list)) ? listRes.list : [];
     var videos = [];
     var dirs = [];
@@ -540,7 +567,7 @@ async function saveAndResolveBaiduShare(cookie, shareItem, tempPath, qualityPref
     }
     if (!videos.length && dirs.length > 0) {
       var subRes = await Promise.all(dirs.slice(0, 4).map(function (d) {
-        return bdGet("https://pan.baidu.com/share/list?uk=" + encodeURIComponent(uk) + "&shareid=" + encodeURIComponent(shareid) + "&dir=" + encodeURIComponent(d.path) + "&page=1&num=100&order=name", cookie, timeoutMs)
+        return bdGet("https://pan.baidu.com/share/list?uk=" + encodeURIComponent(uk) + "&shareid=" + encodeURIComponent(shareid) + "&dir=" + encodeURIComponent(d.path) + "&page=1&num=100&order=name", shareCookie, timeoutMs)
           .then(function (r) { return { d: d.name, list: (r && Array.isArray(r.list)) ? r.list : [] }; })
           .catch(function () { return { d: d.name, list: [] }; });
       }));
@@ -556,10 +583,11 @@ async function saveAndResolveBaiduShare(cookie, shareItem, tempPath, qualityPref
       }
     }
 
+    var noteMatchesTitle = Boolean(shareItem && shareItem.note && targetTitles && targetTitles.length > 0 && matchesAnyTitle(shareItem.note, targetTitles));
     var filtered = [];
     for (var vi = 0; vi < videos.length; vi++) {
       var v = videos[vi];
-      if (targetTitles && targetTitles.length > 0 && !matchesAnyTitle(v.name + " " + (v.folderName || ""), targetTitles)) continue;
+      if (!noteMatchesTitle && targetTitles && targetTitles.length > 0 && !matchesAnyTitle(v.name + " " + (v.folderName || ""), targetTitles)) continue;
       if (!(episode > 0) && /s\d+e\d+|第\s*\d+\s*[集期话話]/i.test(v.name)) continue;
       filtered.push({ fs_id: v.fs_id, name: v.name, size: v.size, score: scoreCandidate(v.name, qualityPref, season, episode) });
     }
@@ -570,7 +598,7 @@ async function saveAndResolveBaiduShare(cookie, shareItem, tempPath, qualityPref
 
     var bdstoken = await getBdstoken(cookie, timeoutMs);
     var trUrl = "https://pan.baidu.com/share/transfer?shareid=" + encodeURIComponent(shareid) + "&from=" + encodeURIComponent(uk) + (bdstoken ? ("&bdstoken=" + encodeURIComponent(bdstoken)) : "");
-    await bdPostForm(trUrl, cookie, "fsidlist=" + encodeURIComponent("[" + picked.fs_id + "]") + "&path=" + encodeURIComponent(tempPath), shareUrl, timeoutMs);
+    await bdPostForm(trUrl, shareCookie, "fsidlist=" + encodeURIComponent("[" + picked.fs_id + "]") + "&path=" + encodeURIComponent(tempPath), shareUrl, timeoutMs);
 
     var dirData = await bdGet("https://pan.baidu.com/api/list?dir=" + encodeURIComponent(tempPath) + "&num=20&order=time&desc=1", cookie, timeoutMs);
     var dirRows = (dirData && Array.isArray(dirData.list)) ? dirData.list : [];
@@ -731,13 +759,15 @@ async function loadResource(params) {
 
     if ((aggregateOn || out.length < tier.maxReturn) && out.length < maxTotal && needNet && tempPath && tempPath !== "/") {
       var shareItems = netPanSou.concat(netTg).filter(function (si) {
-        return scoreShareNote(si && si.note, seasonNum, episodeNum) >= 0;
+        if (!si || !si.url) return false;
+        if (si.note && !matchesAnyTitle(si.note, searchKeywords)) return false;
+        return scoreShareNote(si.note, seasonNum, episodeNum) >= 0;
       });
       shareItems.sort(function (a, b) {
         return scoreShareNote(b.note, seasonNum, episodeNum) - scoreShareNote(a.note, seasonNum, episodeNum);
       });
       var shareTimeoutMs = Math.min(timeoutMs, 5500);
-      var batch = shareItems.slice(0, Math.min(10, shareItems.length));
+      var batch = shareItems.slice(0, Math.min(15, shareItems.length));
       var shareRes = await Promise.all(batch.map(function (si) {
         return saveAndResolveBaiduShare(cookie, si, tempPath, qualityPref, seasonNum, episodeNum, playMode, playerEngine, shareTimeoutMs, searchKeywords);
       }));
