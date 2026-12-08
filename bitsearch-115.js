@@ -3,7 +3,7 @@ WidgetMetadata = {
   title: "Bitsearch-115磁力",
   description: "基于 bitsearch.eu 磁力搜索 + 115 网盘离线秒传 + proapi 真 4K 原画直链播放",
   author: "zsx",
-  version: "1.0.0",
+  version: "1.0.1",
   requiredVersion: "0.0.1",
   site: "https://bitsearch.eu",
   detailCacheDuration: 60,
@@ -775,6 +775,7 @@ async function resolveMagnetVia115(cookie, auth, wpPathId, item, season, episode
 
   if (!matchedTask) {
     var addRes = await add115MagnetTask(cookie, auth, item.magnet, wpPathId, timeoutMs);
+    console.log("[bitsearch-115] add_task_url:", JSON.stringify(addRes));
     if (!addRes || (!addRes.state && Number(addRes.errcode) !== 10008)) {
       return null;
     }
@@ -793,11 +794,15 @@ async function resolveMagnetVia115(cookie, auth, wpPathId, item, season, episode
   }
 
   if (!matchedTask || Number(matchedTask.status) !== 2 || !matchedTask.file_id) {
+    console.log("[bitsearch-115] task not instant:", matchedTask ? ("status=" + matchedTask.status + " file_id=" + matchedTask.file_id) : "none");
     return null;
   }
 
   var file = await findFileInTaskResult(cookie, matchedTask, wpPathId, season, episode, timeoutMs);
-  if (!file || !file.pc) return null;
+  if (!file || !file.pc) {
+    console.log("[bitsearch-115] no video file in task:", matchedTask.file_id);
+    return null;
+  }
 
   var playback = await getBestPlayback(cookie, file.pc, playMode, timeoutMs);
   if (!playback || !playback.url) return null;
@@ -966,6 +971,17 @@ function scoreTorrent(item, qualityPref, dvPolicy) {
 async function fetchTmdbInfo(params) {
   var info = { titles: [], year: "" };
   try {
+    if (params && params.tmdbInfo) {
+      var ti = params.tmdbInfo;
+      if (ti.title) info.titles.push(String(ti.title));
+      if (ti.name) info.titles.push(String(ti.name));
+      if (ti.originalTitle) info.titles.push(String(ti.originalTitle));
+      if (ti.originalName) info.titles.push(String(ti.originalName));
+      if (ti.original_title) info.titles.push(String(ti.original_title));
+      if (ti.original_name) info.titles.push(String(ti.original_name));
+      var trd = ti.releaseDate || ti.release_date || ti.firstAirDate || ti.first_air_date || "";
+      if (trd && String(trd).length >= 4) info.year = String(trd).slice(0, 4);
+    }
     if (typeof Widget === "undefined" || !Widget.tmdb) return info;
     var rawId = params.tmdbId || "";
     var inferredKind = "";
@@ -979,8 +995,20 @@ async function fetchTmdbInfo(params) {
         rawId = sid;
       }
     }
-    if (!rawId) return info;
     var kind = inferredKind || ((params.type === "tv" || Number(params.season) > 0 || Number(params.episode) > 0) ? "tv" : "movie");
+    if (!rawId) {
+      var qName = params.seriesName || params.title || params.name || params.keyword || "";
+      if (qName) {
+        var sRes = await Widget.tmdb.get("search/" + kind, { params: { query: qName, language: "zh-CN" } }).catch(function () { return null; });
+        var sList = (sRes && sRes.results) ? sRes.results : ((sRes && sRes.data && sRes.data.results) ? sRes.data.results : []);
+        if (sList.length > 0 && sList[0].id) {
+          rawId = String(sList[0].id);
+          if (sList[0].original_title) info.titles.push(String(sList[0].original_title));
+          if (sList[0].original_name) info.titles.push(String(sList[0].original_name));
+        }
+      }
+    }
+    if (!rawId) return info;
     var pair = await Promise.all([
       Widget.tmdb.get(kind + "/" + encodeURIComponent(rawId) + "?language=en-US", { params: { language: "en-US" } }).catch(function () { return null; }),
       Widget.tmdb.get(kind + "/" + encodeURIComponent(rawId) + "/translations").catch(function () { return null; })
@@ -992,7 +1020,7 @@ async function fetchTmdbInfo(params) {
       if (enData.original_title) info.titles.push(String(enData.original_title));
       if (enData.original_name) info.titles.push(String(enData.original_name));
       var rd = enData.release_date || enData.first_air_date || "";
-      if (rd && rd.length >= 4) info.year = rd.slice(0, 4);
+      if (rd && rd.length >= 4 && !info.year) info.year = rd.slice(0, 4);
     }
     var tData = pair[1] && pair[1].data ? pair[1].data : pair[1];
     var tList = (tData && Array.isArray(tData.translations)) ? tData.translations : [];
@@ -1095,9 +1123,11 @@ async function loadResource(params) {
   if (params && params.seriesName) rawNames.push(String(params.seriesName));
   if (params && params.title) rawNames.push(String(params.title));
   if (params && params.name) rawNames.push(String(params.name));
+  if (params && params.keyword) rawNames.push(String(params.keyword));
   for (var i = 0; i < tmdbInfo.titles.length; i++) {
     if (rawNames.indexOf(tmdbInfo.titles[i]) < 0) rawNames.push(tmdbInfo.titles[i]);
   }
+  console.log("[bitsearch-115] loadResource titles:", JSON.stringify(rawNames), "S" + season + "E" + episode);
   if (rawNames.length === 0) return [];
 
   // 优先英文/ASCII 标题在 bitsearch 搜索
@@ -1149,6 +1179,7 @@ async function loadResource(params) {
 
   candidates.sort(function (a, b) { return b._score - a._score; });
   var topCandidates = candidates.slice(0, tier.budget);
+  console.log("[bitsearch-115] candidates:", candidates.length, "trying top:", topCandidates.length);
 
   var settled = await Promise.all(topCandidates.map(function (cand) {
     return resolveMagnetVia115(cookie, auth, wpPathId, cand, season, episode, playMode, timeoutMs)
