@@ -3,7 +3,7 @@ WidgetMetadata = {
   title: "Torrentio-115磁力",
   description: "聚合 1337x/RARBG/TorrentGalaxy/Rutracker/TPB/Nyaa 4K 磁力，经 115 离线秒传直取 proapi 真 4K 原画直链",
   author: "zsx",
-  version: "1.0.0",
+  version: "1.0.1",
   requiredVersion: "0.0.1",
   site: "https://torrentio.strem.fun",
   detailCacheDuration: 60,
@@ -593,6 +593,9 @@ async function list115OfflineTasks(cookie, auth, timeoutMs) {
     "&sign=" + encodeURIComponent(auth.sign) +
     "&time=" + encodeURIComponent(auth.time);
   var res = await apiPostForm("https://115.com/web/lixian/?ct=lixian&ac=task_lists", cookie, body, timeoutMs);
+  if (!res || !Array.isArray(res.tasks)) {
+    console.log("[torrentio-115] task_lists resp:", JSON.stringify(res).slice(0, 300));
+  }
   return (res && Array.isArray(res.tasks)) ? res.tasks : [];
 }
 
@@ -639,7 +642,7 @@ async function findFileInTaskResult(cookie, task, wpPathId, season, episode, tim
   var files = await listDirFilesRecursive(cookie, fileId, 0, timeoutMs).catch(function () { return []; });
   if (files.length === 0) {
     var parentUrl = "https://webapi.115.com/files?aid=1&cid=" + encodeURIComponent(wpPathId) +
-      "&o=user_ptime&asc=0&offset=0&show_dir=0&limit=100&format=json";
+      "&o=user_ptime&asc=0&offset=0&show_dir=1&limit=100&format=json";
     var pData = await apiGet(parentUrl, cookie, timeoutMs);
     var rows = (pData && Array.isArray(pData.data)) ? pData.data : [];
     for (var i = 0; i < rows.length; i++) {
@@ -648,10 +651,14 @@ async function findFileInTaskResult(cookie, task, wpPathId, season, episode, tim
         if (r.pc && VIDEO_EXT_RE.test(String(r.n || ""))) {
           files.push({ fid: String(r.fid), pc: String(r.pc), n: String(r.n || ""), s: Number(r.s || 0) });
           break;
+        } else if (r.cid && !r.fid) {
+          files = await listDirFilesRecursive(cookie, String(r.cid), 0, timeoutMs).catch(function () { return []; });
+          if (files.length > 0) break;
         }
       }
     }
   }
+  console.log("[torrentio-115] task files found:", files.length, "for", task.name);
   if (files.length === 0) return null;
 
   var mainFiles = files.filter(function (f) {
@@ -691,8 +698,9 @@ async function resolveMagnetVia115(cookie, auth, wpPathId, item, season, episode
     var addRes = await add115MagnetTask(cookie, auth, item.magnet, wpPathId, timeoutMs);
     console.log("[torrentio-115] add_task_url:", JSON.stringify(addRes));
     if (!addRes || (!addRes.state && Number(addRes.errcode) !== 10008)) return null;
-    for (var attempt = 0; attempt < 3; attempt++) {
-      await sleep(attempt === 0 ? 700 : 900);
+    var delays = [800, 1000, 1200, 1500];
+    for (var attempt = 0; attempt < delays.length; attempt++) {
+      await sleep(delays[attempt]);
       var latest = await list115OfflineTasks(cookie, auth, timeoutMs).catch(function () { return []; });
       for (var j = 0; j < latest.length; j++) {
         if (String(latest[j].info_hash || "").toLowerCase() === hashLower) {
@@ -704,7 +712,10 @@ async function resolveMagnetVia115(cookie, auth, wpPathId, item, season, episode
     }
   }
 
-  if (!matchedTask || Number(matchedTask.status) !== 2 || !matchedTask.file_id) return null;
+  if (!matchedTask || Number(matchedTask.status) !== 2 || !matchedTask.file_id) {
+    console.log("[torrentio-115] task not ready:", hashLower.slice(0, 8), matchedTask ? ("status=" + matchedTask.status + " pct=" + matchedTask.percentDone + " fid=" + matchedTask.file_id) : "not_in_list");
+    return null;
+  }
   var file = await findFileInTaskResult(cookie, matchedTask, wpPathId, season, episode, timeoutMs);
   if (!file || !file.pc) return null;
 
